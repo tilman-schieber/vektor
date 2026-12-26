@@ -1,7 +1,9 @@
 // Stage bosses. Every boss has the same three acts: phase 1 its gun pods, phase 2 the opened
 // core, phase 3 the core in a rage below half health. A BossDef gives the layout and the patterns.
 import type { World, Player } from './world';
-import { ENEMIES, Enemy } from './enemies';
+import { ENEMIES, Enemy, WeaponKind, WEAPONS } from './enemies';
+import { Aura, makeAura } from './aura';
+import { TRICKS, fireTorpedo, fireDarts, fireSparks, fireColour, rollBall, iceWall } from './tricks';
 import { aimed, aimAt, fan, ring, shoot, canFire, lob, flame, needle, needles, frost, bomb } from './bullets';
 import { sfx } from './audio';
 import { W, H } from './draw';
@@ -29,6 +31,10 @@ export interface BossDef {
   /** The armoured hull that soaks up shots: centre y offset and radius. Keep it behind the core. */
   bodyY: number;
   bodyR: number;
+  /** The weapon that bites deepest into it. */
+  weak?: WeaponKind;
+  /** Coloured shields it raises as phase 2 and phase 3 begin, one after another, and the health of each. */
+  shields?: { 2?: WeaponKind[]; 3?: WeaponKind[]; hp: number };
   /** Where it settles after coming on screen. */
   hoverY: number;
   /** Movement and fire for one frame of phases 1-3. */
@@ -42,6 +48,15 @@ export interface Limb {
   h: number;
   pod: number;
 }
+
+/** Relays: how long one stays down while others stand, and how long the boss reels once all are down. */
+const RELAY_BACK = 170;
+const RELAY_STUN = 120;
+/** What the iron ball takes off the core (of its full health), or off a shield. */
+const BALL_BITE = 0.1;
+const BALL_VS_AURA = 0.5;
+/** Shield health for bosses that only raise one on later loops. */
+const AURA_HP = 140;
 
 export class Boss {
   x = W / 2;
@@ -68,6 +83,11 @@ export class Boss {
   mega = 0;
   /** Frames left stunned after its charge was broken: it holds fire. */
   stun = 0;
+  /** The coloured shield up now, and the ones still to come behind it. */
+  aura: Aura | null = null;
+  layers: WeaponKind[] = [];
+  /** Relays feeding the core, which can't be hurt while any stands. `down`: frames since it was shot. */
+  relays: { e: Enemy; down: number }[] = [];
   /** Full health of one pod, and of the core: tougher every loop. */
   podMax: number;
   coreMax: number;
@@ -140,16 +160,26 @@ export class Boss {
         this.pods.forEach((e) => (e.armored = false));
       }
     } else {
-      this.def.act(this, w);
+      // Reeling, it holds still and holds fire.
+      if (this.stun > 0) this.stun--;
+      else this.def.act(this, w);
+      this.stepMarks(w);
+      this.stepRelays(w);
+      if (this.aura) {
+        this.aura.t++;
+        if (this.aura.flash > 0) this.aura.flash--;
+      }
       if (this.phase === 1 && this.pods.every((p) => p.dead)) {
         this.phase = 2;
         this.t = 0;
         this.core.armored = false;
+        this.raise(w);
         w.shake = 20;
         sfx.bigBoom();
       } else if (this.phase === 2 && this.core.hp < this.coreMax * 0.5) {
         this.phase = 3;
         this.t = 0;
+        this.raise(w);
         sfx.warning();
       }
     }
@@ -166,6 +196,91 @@ export class Boss {
     this.body.y = this.y + this.def.bodyY;
   }
 
+  /** Raises this phase's coloured shields; on later loops the rage always has one. */
+  private raise(w: World) {
+    const p = this.phase as 2 | 3;
+    this.layers = [...(this.def.shields?.[p] ?? (p === 3 && w.loop > 1 ? [WEAPONS[Math.floor(w.rng() * WEAPONS.length)]] : []))];
+    this.nextLayer();
+  }
+
+  private nextLayer() {
+    const k = this.layers.shift();
+    const s = spr(this.def.sprite);
+    this.aura = k ? makeAura(k, (this.def.shields?.hp ?? AURA_HP) * (this.coreMax / this.def.coreHp), s.width / 2 + 4, s.height / 2 + 6) : null;
+    if (k) sfx.shieldUp();
+  }
+
+  auraBroken(w: World) {
+    w.debris(this.x, this.y + 30, 40, '#fcfcfc');
+    w.popup(this.x, this.y + 40, 'SHIELD DOWN');
+    this.nextLayer();
+    if (!this.aura) this.stun = Math.max(this.stun, 40);
+  }
+
+  /** Its own iron ball came back at (x, y). */
+  struck(w: World, x: number, y: number) {
+    w.shake = Math.max(w.shake, 20);
+    w.addScore(5000);
+    w.popup(x, y + 24, 'DIRECT HIT!');
+    if (this.aura) w.hitAura(this.aura, x, y, this.aura.max * BALL_VS_AURA);
+    else if (this.open) w.damage(this.core, this.coreMax * BALL_BITE);
+  }
+
+  /** Switches on n relays in an arc under the core. */
+  relay(w: World, n: number) {
+    if (this.relays.length) return;
+    this.relays = Array.from({ length: n }, () => ({ e: w.spawn(TRICKS.relay, this.coreX, this.coreY), down: 0 }));
+    this.core.armored = true;
+    w.popup(this.x, this.coreY + 90, 'SHOOT THE RELAYS!');
+    sfx.shieldUp();
+  }
+
+  private stepRelays(w: World) {
+    const n = this.relays.length;
+    if (!n) return;
+    if (this.relays.every((r) => r.e.dead)) {
+      // All down at once: the core is open, and the boss reels.
+      this.relays = [];
+      this.core.armored = false;
+      this.beam = null;
+      this.stun = RELAY_STUN;
+      w.blast(this.coreX, this.coreY, true, true);
+      w.popup(this.coreX, this.coreY + 40, 'OVERLOAD');
+      w.addScore(5000);
+      return;
+    }
+    this.relays.forEach((r, i) => {
+      if (r.e.dead && ++r.down > RELAY_BACK) {
+        r.e = w.spawn(TRICKS.relay, 0, 0);
+        r.down = 0;
+        sfx.shieldUp();
+      }
+      const a = (i - (n - 1) / 2) * 0.75 + Math.sin(this.t / 70) * 0.5;
+      const d = Math.min(1, this.t / 40) * 66;
+      r.e.x = this.coreX + Math.sin(a) * d;
+      r.e.y = this.coreY + Math.cos(a) * d;
+    });
+  }
+
+  /** Shells on their way down: when the fuse is out, the blast. */
+  private stepMarks(w: World) {
+    for (const m of this.marks) {
+      if (++m.t < MORTAR_FUSE) continue;
+      w.blast(m.x, m.y, false, true);
+      w.debris(m.x, m.y, 8, '#8a7050');
+      for (const p of w.players) if (Math.hypot(p.x - m.x, p.y - m.y) < MORTAR_R) w.hurt(p);
+    }
+    this.marks = this.marks.filter((m) => m.t < MORTAR_FUSE);
+  }
+
+  /** The ground splits from the core along `ang`: marks run down the screen, then burst one by one. */
+  crack(w: World, ang: number) {
+    for (let k = 0; k < 11; k++) {
+      const d = 46 + k * 25, x = this.coreX + Math.sin(ang) * d, y = this.coreY + Math.cos(ang) * d;
+      if (x > 0 && x < W && y < H) w.after(k * 5, () => this.dying < 0 && this.marks.push({ x, y, t: 0 }));
+    }
+  }
+
   partDestroyed(w: World, e: Enemy) {
     w.blast(e.x, e.y, true, this.def.ground);
     w.debris(e.x, e.y, 20, this.def.ground ? '#8a7050' : '#bcbcbc');
@@ -173,6 +288,10 @@ export class Boss {
     if (e === this.core) {
       this.dying = 0;
       this.body.dead = true;
+      this.aura = null;
+      this.marks = [];
+      // Whatever it had in the air goes with it.
+      for (const o of w.enemies) if (o.def.only || o.def.onHit || o.def === TRICKS.relay || o.def === TRICKS.iceBlock) (o.dead = true), w.blast(o.x, o.y, false, false);
       w.bullets = [];
       w.addScore(50000);
       w.popup(this.x, this.y + 30, '50000');
@@ -213,7 +332,9 @@ export const FORTRESS: BossDef = {
   ],
   turrets: false,
   podHp: 160,
-  coreHp: 600,
+  coreHp: 560,
+  weak: 'vulcan',
+  shields: { 2: ['vulcan'], hp: 110 },
   coreY: 2,
   bodyY: -24,
   bodyR: 32,
@@ -243,6 +364,7 @@ export const FORTRESS: BossDef = {
       b.x += (W / 2 - b.x) * 0.02;
       if (b.t % 100 === 40) for (let k = -2; k <= 2; k++) bomb(w, c.x + k * 22, c.y + 14, 30 + Math.abs(k) * 6 + Math.floor(w.rng() * 20));
       if (b.t % 100 === 90) aimed(w, b.x, b.y + 20, 3, 0.12, 2.6, true);
+      if (b.t % 300 === 160) fireDarts(w, c.x, c.y + 20);
     } else {
       b.x = W / 2 + Math.sin(b.t / 50) * 60;
       if (b.t % 5 === 0 && canFire(w, b.x, b.y)) {
@@ -252,6 +374,8 @@ export const FORTRESS: BossDef = {
       }
       if (b.t % 90 === 45) aimed(w, b.x, b.y + 20, 3, 0.2, 2.4, true);
       escorts(220);
+      // A blue torpedo now and then: burn it down with the laser, or outrun it.
+      if (b.t % 280 === 80) fireTorpedo(w, b.x + (b.t % 560 === 80 ? -30 : 30), b.y + 16);
     }
   },
 };
@@ -271,7 +395,9 @@ export const CRAWLER: BossDef = {
   ],
   turrets: true,
   podHp: 90,
-  coreHp: 640,
+  coreHp: 560,
+  weak: 'plasma',
+  shields: { 2: ['plasma'], hp: 130 },
   coreY: -1,
   // The hull sits behind the core, so shots from below reach the core first.
   bodyY: -30,
@@ -298,7 +424,10 @@ export const CRAWLER: BossDef = {
       // A ring of needles that hangs round the hull, then bursts outward; between them, a trio that locks on.
       if (b.t % 90 === 0) needles(w, c.x, c.y, b.t / 50, 12 + w.loop * 2, (Math.PI * 2) / (12 + w.loop * 2), 3, 34, 2.4, false);
       if (b.t % 90 === 50) needles(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 3, 0.3, 1.4, 26, 3.2);
+      if (b.t % 260 === 120) fireSparks(w, c.x, c.y + 24);
     } else {
+      // An iron ball rolls off its bow: the vulcan drives it back.
+      if (b.t % 420 === 90) rollBall(w, c.x, c.y + 34);
       // A spiral of needles that freeze in place and then fly on, and a fan of locks every so often.
       if (b.t % 8 === 0 && canFire(w, c.x, c.y)) {
         b.spin += 0.5;
@@ -325,7 +454,9 @@ export const BATTLESHIP: BossDef = {
   ],
   turrets: true,
   podHp: 95,
-  coreHp: 720,
+  coreHp: 660,
+  weak: 'laser',
+  shields: { 2: ['laser'], hp: 140 },
   coreY: -5,
   bodyY: -52,
   bodyR: 26,
@@ -345,6 +476,8 @@ export const BATTLESHIP: BossDef = {
           for (let k = 0; k < 6; k++) w.after(k * 6, () => !pod.dead && frost(w, pod.x, pod.y + 10, a, 1.9, 0.45));
         } else if (i > 0 && (b.t + i * 27) % 110 === 0) fan(w, pod.x + Math.sin(pod.aim) * 10, pod.y + Math.cos(pod.aim) * 10, pod.aim, 3, 0.12, 2.0);
       });
+      // Torpedoes from its tubes, port and starboard in turn.
+      if (b.t % 320 === 150) fireTorpedo(w, b.x + (b.t % 640 === 150 ? -22 : 22), b.y + 20, b.t % 640 === 150 ? -0.8 : 0.8);
       // Broadsides of frost from both beams, snaking out to the sides.
       if (b.t % 260 === 200)
         for (let k = 0; k < 5; k++) {
@@ -355,6 +488,8 @@ export const BATTLESHIP: BossDef = {
       // A curtain of frost straight down across the beam, swaying together; aimed shots between.
       if (b.t % 64 === 0) for (let k = -3; k <= 3; k++) frost(w, c.x + k * 18, c.y + 10, 0, 1.4, 0.4);
       if (b.t % 64 === 32) aimed(w, c.x, c.y + 12, 3, 0.16, 2.2);
+      // A wall of ice from shore to shore: shoot a hole in it.
+      if (b.t % 420 === 130) iceWall(w);
     } else {
       // A snowflake: six arms of frost, each burst turned a little further, and aimed shells.
       if (b.t % 22 === 0) {
@@ -362,6 +497,8 @@ export const BATTLESHIP: BossDef = {
         for (let k = 0; k < 6; k++) frost(w, c.x, c.y, b.spin + (k * Math.PI) / 3, 1.3, 0.3);
       }
       if (b.t % 70 === 35) aimed(w, c.x, c.y + 12, 1, 0, 2.6, true);
+      if (b.t % 480 === 200) iceWall(w);
+      if (b.t % 480 === 420) for (const side of [-1, 1]) fireTorpedo(w, b.x + side * 22, b.y + 20, side * 0.9);
     }
   },
 };
@@ -390,7 +527,9 @@ export const WALKER: BossDef = {
     { x: 72, y: 78, w: 28, h: 42, pod: 3 },
   ],
   podHp: 110,
-  coreHp: 720,
+  coreHp: 620,
+  weak: 'plasma',
+  shields: { 3: ['vulcan'], hp: 130 },
   coreY: -16,
   bodyY: -40,
   bodyR: 20,
@@ -447,10 +586,13 @@ export const WALKER: BossDef = {
       if (++beam.t >= BEAM_AIM + BEAM_FIRE) b.beam = null;
     }
     if (b.phase === 2) {
+      // Relays feed the core: they come back one by one unless all three go down together.
+      if (b.t % 1100 === 30) b.relay(w, 3);
       // Between beams, a stream of shots hosed side to side.
       if (!b.beam && b.t % 7 === 0) shoot(w, c.x, c.y + 8, Math.sin(b.t / 40) * 0.9, 2.2);
       if (b.t % 120 === 60) ring(w, c.x, c.y, 12 + w.loop * 2, 1.3, b.t / 30);
     } else {
+      if (b.t % 320 === 220) fireDarts(w, c.x, c.y + 20);
       // In a rage it also calls down mortars: a marker where each shell will land, then the blast.
       if (b.t % 40 === 20 && w.anyAlive) {
         // Round a ship still flying, each in turn.
@@ -462,13 +604,6 @@ export const WALKER: BossDef = {
         sfx.mortar();
       }
     }
-    for (const m of b.marks) {
-      if (++m.t < MORTAR_FUSE) continue;
-      w.blast(m.x, m.y, false, true);
-      w.debris(m.x, m.y, 8, '#8a7050');
-      for (const p of w.players) if (Math.hypot(p.x - m.x, p.y - m.y) < MORTAR_R) w.hurt(p);
-    }
-    b.marks = b.marks.filter((m) => m.t < MORTAR_FUSE);
   },
 };
 
@@ -511,6 +646,8 @@ export const CRATER: BossDef = {
   turrets: [0, 1],
   podHp: 100,
   coreHp: 520,
+  weak: 'vulcan',
+  shields: { 2: ['plasma'], hp: 130 },
   coreY: -6,
   bodyY: -42,
   bodyR: 20,
@@ -526,10 +663,11 @@ export const CRATER: BossDef = {
         if (!pod.dead && k < 45 && k % 4 === 0) flame(w, pod.x + Math.sin(pod.aim) * 12, pod.y + Math.cos(pod.aim) * 12, pod.aim);
         if (!pod.dead && k === 60) aimed(w, pod.x, pod.y, 3, 0.22, 2.0);
       });
-      // The racks launch homing rockets in turn.
+      // The racks launch in turn: homing rockets from the left, armoured torpedoes from the right.
       [2, 3].forEach((i) => {
         const pod = b.pods[i];
         if (pod.dead || (b.t + (i - 2) * 90) % 180 !== 0 || !w.anyAlive) return;
+        if (i === 3) return fireTorpedo(w, pod.x, pod.y + 10);
         const r = w.spawn(ENEMIES.rocket, pod.x, pod.y + 10, []);
         r.aim = aimAt(w, pod.x, pod.y);
         r.seen = true;
@@ -538,7 +676,11 @@ export const CRATER: BossDef = {
       // Lava bombs that burst into rings, between aimed shots.
       if (b.t % 70 === 0) lob(w, c.x, c.y + 10, aimAt(w, c.x, c.y) + (w.rng() - 0.5) * 0.6, 1.7, 46);
       if (b.t % 70 === 35) aimed(w, c.x, c.y + 10, 3, 0.16, 2.4);
+      if (b.t % 280 === 150) fireSparks(w, c.x, c.y + 24);
     } else {
+      // The crater floor cracks open toward you, and a ball of rock rolls out.
+      if (b.t % 210 === 150) for (const off of [-0.5, 0, 0.5]) b.crack(w, aimAt(w, c.x, c.y) + off);
+      if (b.t % 420 === 60) rollBall(w, c.x, c.y + 30);
       if (b.t % 6 === 0 && canFire(w, c.x, c.y)) {
         b.spin += 0.31;
         shoot(w, c.x, c.y, b.spin, 1.6);
@@ -571,7 +713,9 @@ export const MOTHERSHIP: BossDef = {
   ],
   turrets: true,
   podHp: 130,
-  coreHp: 900,
+  coreHp: 780,
+  // Three shields, one inside the other: every weapon gets its turn.
+  shields: { 2: ['vulcan', 'laser', 'plasma'], hp: 90 },
   coreY: -6,
   bodyY: -40,
   bodyR: 30,
@@ -617,10 +761,6 @@ export const MOTHERSHIP: BossDef = {
       // Last stand: it charges an all-out beam. Hurt the core enough while it charges to break it,
       // or have a bomb ready.
       b.beam = null;
-      if (b.stun > 0) {
-        b.stun--;
-        return;
-      }
       if (b.mega > 0) {
         if (--b.mega % 4 === 0) w.shake = Math.max(w.shake, 6);
         for (const p of w.players) w.hurt(p);
@@ -645,7 +785,10 @@ export const MOTHERSHIP: BossDef = {
         }
         return;
       }
-      if (b.t % 420 === 260) {
+      // Thrown back while it charges, the ball breaks the charge.
+      if (b.t % 420 === 200) rollBall(w, c.x, c.y + 40);
+      if (b.t % 140 === 100) fireColour(w, WEAPONS[Math.floor(b.t / 140) % WEAPONS.length], c.x, c.y + 24);
+      if (b.t % 420 === 260 && !b.aura) {
         b.charge = { t: 0, hp: c.hp };
         w.bullets = w.bullets.filter((x) => x.y > c.y + 60);
         return;

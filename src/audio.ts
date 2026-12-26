@@ -25,6 +25,8 @@ export const sfx = {
   laser: () => every('laser', 0.06) && tone(1800, 0.05, 'sawtooth', 0.04, 0, 1200),
   missile: () => every('missile', 0.1) && noise(0.12, 0.1, 1200, 0, 'bandpass', 400),
   hit: () => every('hit', 0.05) && tone(240, 0.03, 'square', 0.08, 0, 160),
+  /** A shot the target shrugs off. */
+  deflect: () => every('deflect', 0.09) && tone(2100, 0.04, 'triangle', 0.09, 0, 2700),
   enemyShot: () => every('eshot', 0.08) && tone(900, 0.05, 'triangle', 0.06, 0, 500),
   boom: () => {
     if (!every('boom', 0.04)) return;

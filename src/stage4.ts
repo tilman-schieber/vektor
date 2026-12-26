@@ -1,6 +1,6 @@
 // Stage 4: a ruined city at night. Over the outskirts and downtown, across the river, past the
 // power plant and up the boulevard, where the walker comes stomping.
-import { Stage, Wave, dive, sweep, swoop, gun, cargo, tanks, scramble, heavy, swarm, chopper, hatch, loops, cross, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, scramble, heavy, swarm, chopper, hatch, loops, cross, both } from './stage';
 import { gunChopper } from './mid';
 import { COLS, TILE, noise, Terrain } from './terrain';
 import { WALKER } from './boss';
@@ -131,7 +131,7 @@ const WAVES: Wave[] = [
   { at: 3180, run: cargo(120, 'missile') },
   { at: 3260, run: train(6, 0.6) },
   { at: 3400, run: both(hatches(120, 170, 220), scramble(4, 60)) },
-  { at: 3560, run: both(gun(70, 60), gun(180, 80)) },
+  { at: 3560, run: both(shielded('vulcan', 70, 60), gun(180, 80)) },
   // The boulevard.
   { at: 3760, run: both(hatches(30, 210), chopper(120, 70)) },
   { at: 3880, run: both(tanks(-12, 4, 0.6, 0, 90), tanks(W + 12, 4, -0.6, 0, 150)) },

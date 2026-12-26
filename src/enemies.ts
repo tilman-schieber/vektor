@@ -1,11 +1,14 @@
 // Enemy types: hit points, score, sprite and how each one moves and shoots.
 import type { World } from './world';
 import { aimed, aimAt, fan, ring, needles } from './bullets';
+import type { Aura } from './aura';
 import { W, H } from './draw';
 
 export type WeaponKind = 'vulcan' | 'laser' | 'plasma';
 export type ItemKind = WeaponKind | 'missile' | 'bomb' | 'medal';
 export const WEAPONS: WeaponKind[] = ['vulcan', 'laser', 'plasma'];
+/** What a hit came from; a bomb or a blast has none, and gets through everything. */
+export type HitBy = WeaponKind | 'missile';
 
 export interface Enemy {
   def: EnemyDef;
@@ -38,6 +41,8 @@ export interface Enemy {
   maxHp?: number;
   /** A head's recent path, as x, y, underground (1/0) triples, newest first: its segments follow it. */
   trail?: number[];
+  /** A coloured shield round it. */
+  aura?: Aura;
 }
 
 export interface EnemyDef {
@@ -60,6 +65,12 @@ export interface EnemyDef {
   mid?: string;
   /** A shield: true if a player shot at (x, y) is stopped before it reaches the hull. */
   blocks?(e: Enemy, x: number, y: number): boolean;
+  /** Only this weapon can hurt it. */
+  only?: WeaponKind;
+  /** This weapon bites deeper into it, the others less. */
+  weak?: WeaponKind;
+  /** Takes hits in its own way instead of losing health. */
+  onHit?(e: Enemy, w: World, by: HitBy): void;
 }
 
 /** Extra shots in a volley: from stage 4 on, and on every later loop. */

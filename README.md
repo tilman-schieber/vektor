@@ -12,18 +12,34 @@ Easy mode (MODE on the title screen) gives the ship a shield that takes the firs
 
 ## Weapons and items
 
-Carriers drop items when shot down, each a little weapon of its own. There are three main weapons and one power level, up to 5, for whichever you fly. You start with the vulcan; a weapon pickup puts that weapon in your hands (adding it to your arsenal if it's new), and every two raise the level (the panel shows a half pip in between). At level 5 the plasma's lightning reaches across the whole screen. Switch between the ones you have with C (a shoulder button on a gamepad, SWAP on a phone).
+Carriers drop items when shot down, each a little weapon of its own. There are three main weapons and one power level, up to 5, for whichever you fly. You start with the vulcan; a weapon pickup puts that weapon in your hands (adding it to your arsenal if it's new), and every two raise the level (the panel shows a half pip in between). At level 5 the plasma's lightning reaches about half way up the screen. Switch between the ones you have with C (a shoulder button on a gamepad, SWAP on a phone).
 
 | Item | What it does |
 | --- | --- |
 | Gatling (red) | Vulcan: a spread that widens with every level |
-| Emitter (blue) | Laser: a narrow beam that bends after the ship and goes through what it hits. The strongest against bosses, though their armour takes some of its edge off |
-| Tesla coil (violet) | Plasma: lightning that finds the nearest enemy by itself and jumps on to the next, one more each level. Made for swarms and for flying without aiming; boss armour takes some of its bite, so the laser stays the boss weapon |
+| Emitter (blue) | Laser: a narrow beam that bends after the ship and goes through what it hits. Boss armour takes some of its edge off |
+| Tesla coil (violet) | Plasma: lightning that finds the nearest enemy by itself and jumps on to the next, one more each level. Made for swarms and for flying without aiming, but it only reaches so far (a third of the screen at level 1, half at level 5) and fades with every jump |
 | Missile pod (green) | Homing missiles, on top of any weapon, up to 5; a full rack of five reloads faster |
 | Bomb (yellow) | One more bomb, up to 7 |
 | Medal | Hidden in bunkers. Each is worth 500 more than the last, up to 10000; miss one and it is back to 500 |
 
 A bomb clears every bullet on screen, hurts everything in sight and keeps you safe while it burns. Losing a ship costs one weapon level and one missile (you keep your weapons), and you start the next ship with at least 3 bombs. Up to the highest level you had, each weapon pickup is a whole level again, so the next one brings it back.
+
+## Shields and tricks
+
+Every boss and mid-boss but the last is weak to one weapon, which does half as much again to it while the others do a fifth less. The warning card names it, and so does the letter beside its health bar.
+
+A coloured shield lets one weapon through: red the vulcan, blue the laser, violet the plasma. Everything else bounces off, except a bomb, which breaks any shield. Most bosses raise one when their core opens, or in their rage; the mothership has all three, one inside the other. The icebreaker, the attack helicopter and some gunships from stage 3 on have them too. If nobody has the weapon a boss calls for, a carrier brings it.
+
+| Trick | What to do |
+| --- | --- |
+| Blue torpedo | Homes in for a long time. Only the laser burns through its hull; or outrun it |
+| Red darts | A fan that curves in on you. Only the vulcan shoots them down |
+| Violet lightning | Zigzags after you and bursts if left alone. Only the plasma puts it out |
+| Iron ball | Vulcan rounds push it back. Back at the boss it takes a tenth of its core or half its shield, and breaks the mothership's charge |
+| Relays | The walker's core is shut while one stands, and each comes back after three seconds. Get all three down together and the walker reels. Plasma jumps between them |
+| Ice wall | The battleship's, right across the screen: shoot a hole and slip through |
+| Cracks | The crater fortress splits the ground toward you: get off the marks before they burst |
 
 ## The stages
 

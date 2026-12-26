@@ -1,8 +1,11 @@
 // Mid-bosses: one halfway through each stage, each with a trick of its own. They come in with a
 // caution card and a health bar, and if they aren't shot down in time they get away.
 import type { World } from './world';
-import { ENEMIES, Enemy, EnemyDef, ItemKind } from './enemies';
+import { ENEMIES, Enemy, EnemyDef, ItemKind, WeaponKind } from './enemies';
+import { makeAura } from './aura';
+import { fireDarts, fireSparks, fireTorpedo } from './tricks';
 import { aimed, aimAt, fan, ring, shoot, lob, flame, frost, canFire } from './bullets';
+import { sfx } from './audio';
 import { W, H } from './draw';
 
 /** Frames a mid-boss stays before it gets away. */
@@ -28,6 +31,12 @@ function rocket(w: World, x: number, y: number) {
   r.seen = true;
 }
 
+/** Raises a coloured shield round e. */
+function raise(e: Enemy, w: World, k: WeaponKind, hp: number, rx: number, ry: number) {
+  e.aura = makeAura(k, hp * w.toughness, rx, ry);
+  sfx.shieldUp();
+}
+
 // ---------- stage 1: the submarine ----------
 
 /** One surfacing: it comes up, fights, dives, and moves somewhere else under water. */
@@ -51,6 +60,7 @@ const submarine: EnemyDef = {
   sprite: 'mid/submarine',
   mid: 'SUBMARINE',
   hp: 110,
+  weak: 'vulcan',
   score: 20000,
   r: 16,
   ground: true,
@@ -162,6 +172,7 @@ const wormHead: EnemyDef = {
   sprite: 'mid/worm_head',
   mid: 'SANDWORM',
   hp: 150,
+  weak: 'plasma',
   score: 20000,
   r: 15,
   ground: false,
@@ -209,13 +220,16 @@ const icebreaker: EnemyDef = {
   name: 'icebreaker',
   sprite: 'mid/icebreaker',
   mid: 'ICEBREAKER',
-  hp: 260,
+  hp: 220,
+  weak: 'laser',
   score: 20000,
   r: 20,
   ground: true,
   sinks: true,
   big: true,
   update(e, w) {
+    // It comes in behind a blue shield.
+    if (e.t === 0) raise(e, w, 'laser', 80, 38, 64);
     if (e.t > MID_TIME || e.p[1]) {
       // Steams off down the screen, back the way it came.
       e.vx = 0;
@@ -273,7 +287,8 @@ const attackChopper: EnemyDef = {
   name: 'attackChopper',
   sprite: 'mid/chopper',
   mid: 'ATTACK HELICOPTER',
-  hp: 240,
+  hp: 220,
+  weak: 'vulcan',
   score: 20000,
   r: 20,
   ground: false,
@@ -284,6 +299,11 @@ const attackChopper: EnemyDef = {
       e.vx = 0;
       e.vy = Math.max(-2, e.vy - 0.05);
       return;
+    }
+    // Badly hit, it puts up a red shield, once.
+    if (!e.p[0] && e.hp < (e.maxHp ?? e.hp) / 2) {
+      e.p[0] = 1;
+      raise(e, w, 'vulcan', 80, 46, 46);
     }
     // It lines up with you, slowly.
     e.vy = (64 - e.y) * 0.04;
@@ -296,7 +316,8 @@ const attackChopper: EnemyDef = {
       shoot(w, e.x, e.y + CHOPPER_GUN, dir * (-0.7 + 1.4 * ((k - 60) / 80)), 2.4);
     }
     // Then a salvo of rockets from the pods.
-    if (k === 180 || k === 200) for (const [px, py] of CHOPPER_PODS) rocket(w, e.x + px, e.y + py);
+    if (k === 180) for (const [px, py] of CHOPPER_PODS) rocket(w, e.x + px, e.y + py);
+    if (k === 200) fireDarts(w, e.x, e.y + CHOPPER_GUN, 4);
     if (k === 220) aimed(w, e.x, e.y + CHOPPER_GUN, 5, 0.18, 2.2, true);
   },
 };
@@ -310,6 +331,7 @@ const serpentHead: EnemyDef = {
   sprite: 'mid/serpent_head',
   mid: 'LAVA SERPENT',
   hp: 90,
+  weak: 'plasma',
   score: 20000,
   r: 14,
   ground: false,
@@ -354,6 +376,7 @@ const frigate: EnemyDef = {
   sprite: 'mid/frigate',
   mid: 'SHIELD FRIGATE',
   hp: 210,
+  weak: 'laser',
   score: 20000,
   r: 22,
   ground: false,
@@ -374,6 +397,9 @@ const frigate: EnemyDef = {
     // It fires out through the gap, so facing the gap cuts both ways.
     if (e.t % 7 === 0 && canFire(w, e.x, e.y)) shoot(w, e.x + Math.sin(e.p[0]) * SHIELD_R, e.y + Math.cos(e.p[0]) * SHIELD_R, e.p[0], 2.0);
     if (e.t % 80 === 40) for (const dx of [-9.5, 9.5]) frost(w, e.x + dx, e.y + 34, aimAt(w, e.x + dx, e.y + 34), 1.6, 0.4);
+    // Ball lightning and torpedoes in turn.
+    if (e.t % 520 === 200) fireSparks(w, e.x, e.y + 40);
+    if (e.t % 520 === 460) fireTorpedo(w, e.x, e.y + 40);
     if (e.t % 180 === 120) ring(w, e.x, e.y, 14 + w.loop * 2, 1.2, e.t / 30);
   },
   blocks(e, x, y) {

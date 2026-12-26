@@ -15,6 +15,7 @@
 //   --god                  invincible: measures boss times; counts the hits that would have landed
 //   --weapon vulcan|laser|plasma  the one weapon the bot flies, in hand from the start. Default: it
 //                          switches by itself: laser on bosses, plasma on crowds, vulcan otherwise
+//   --arsenal              owns all three weapons from the start
 //   --skill 0..1           0 sluggish and sloppy, 1 sharp (default 0.7)
 //   --players 1|2          one ship, or two flown by two bots in a 2-player game (default 1)
 //   --bombs on|off         whether the bot bombs its way out when cornered (default on, off with --god)
@@ -40,7 +41,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const o = { stages: '1-6', runs: 1, seed: 1, startPower: 'auto', mode: 'normal', god: false, bossOnly: false, weapon: null, skill: 0.7, players: 1, bombs: null, shots: null, headful: false, url: null, out: null, batch: 6000 };
+  const o = { stages: '1-6', runs: 1, seed: 1, startPower: 'auto', mode: 'normal', god: false, bossOnly: false, weapon: null, arsenal: false, skill: 0.7, players: 1, bombs: null, shots: null, headful: false, url: null, out: null, batch: 6000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === '--stages') o.stages = v();
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     else if (a === '--god') o.god = true;
     else if (a === '--boss-only') o.bossOnly = true;
     else if (a === '--weapon') o.weapon = v();
+    else if (a === '--arsenal') o.arsenal = true;
     else if (a === '--skill') o.skill = +v();
     else if (a === '--players') o.players = +v();
     else if (a === '--bombs') o.bombs = v() !== 'off';
@@ -151,7 +153,7 @@ async function main() {
     const runs = [];
     const t0 = Date.now();
     for (const j of jobs(o)) {
-      const cfg = { seed: j.worldSeed, first: j.first, last: j.last, power: o.power ?? null, bossOnly: o.bossOnly, weapon: o.weapon, mode: o.mode, god: o.god, bombs: o.bombs, skill: o.skill, players: o.players, shots: !!o.shots };
+      const cfg = { seed: j.worldSeed, first: j.first, last: j.last, power: o.power ?? null, bossOnly: o.bossOnly, weapon: o.weapon, arsenal: o.arsenal, mode: o.mode, god: o.god, bombs: o.bombs, skill: o.skill, players: o.players, shots: !!o.shots };
       await page.evaluate((c) => window.__playtest.start(c), cfg);
       const tj = Date.now();
       let res;

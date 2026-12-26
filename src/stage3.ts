@@ -1,6 +1,6 @@
 // Stage 3: the arctic. Over the polar sea and its floes, across the pack ice and the snowfield,
 // over the naval base and out to the anchorage, where the battleship lies.
-import { Stage, Wave, dive, sweep, swoop, gun, cargo, tanks, pillbox, battery, scramble, heavy, swarm, ship, chopper, loops, cross, hatch, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, pillbox, battery, scramble, heavy, swarm, ship, chopper, loops, cross, hatch, both } from './stage';
 import { breaker } from './mid';
 import { COLS, TILE, noise } from './terrain';
 import { BATTLESHIP } from './boss';
@@ -83,7 +83,7 @@ const WAVES: Wave[] = [
   { at: 3340, run: both(tanks(-12, 4, 0.6, 0, 80), tanks(W + 12, 4, -0.6, 0, 150)) },
   { at: 3440, run: both(sweep(false, 70, 8), swarm(120, 8)) },
   { at: 3560, run: both(pillbox(60), pillbox(180)) },
-  { at: 3640, run: both(gun(60, 70), gun(180, 70)) },
+  { at: 3640, run: both(gun(60, 70), shielded('laser', 180, 70)) },
   { at: 3780, run: cargo(100) },
   { at: 3860, run: both(heavy(70), heavy(170)) },
   { at: 3980, run: both(battery(80), battery(160), scramble(3)) },
