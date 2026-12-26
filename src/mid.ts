@@ -311,14 +311,14 @@ const attackChopper: EnemyDef = {
     const k = e.t % CHOPPER_CYCLE;
     // The chin gun sweeps across the screen in short bursts, the other way each time: slip
     // through between the bursts.
-    if (k >= 60 && k < 140 && k % 10 < 4 && k % 2 === 0 && canFire(w, e.x, e.y)) {
+    if (k >= 60 && k < 140 && (k - 60) % 16 < 4 && k % 2 === 0 && canFire(w, e.x, e.y)) {
       const dir = Math.floor(e.t / CHOPPER_CYCLE) % 2 ? -1 : 1;
-      shoot(w, e.x, e.y + CHOPPER_GUN, dir * (-0.7 + 1.4 * ((k - 60) / 80)), 2.4);
+      shoot(w, e.x, e.y + CHOPPER_GUN, dir * (-0.7 + 1.4 * ((k - 60) / 80)), 2.1);
     }
     // Then a salvo of rockets from the pods.
     if (k === 180) for (const [px, py] of CHOPPER_PODS) rocket(w, e.x + px, e.y + py);
     if (k === 200) fireDarts(w, e.x, e.y + CHOPPER_GUN, 4);
-    if (k === 220) aimed(w, e.x, e.y + CHOPPER_GUN, 5, 0.18, 2.2, true);
+    if (k === 220) aimed(w, e.x, e.y + CHOPPER_GUN, 3, 0.24, 2.0, true);
   },
 };
 

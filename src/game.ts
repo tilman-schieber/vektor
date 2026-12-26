@@ -5,9 +5,9 @@ import { makeRng, randomSeed } from 'arcade-kit/rng';
 import { World, Controls, MAX_LEVEL, MAX_MISSILES, MAX_BOMBS } from './world';
 import { HELP_PAGES } from './help';
 import { STAGES } from './stages';
-import { WEAPONS } from './enemies';
+import { WEAPONS, WeaponKind } from './enemies';
 
-export type Action = 'up' | 'down' | 'left' | 'right' | 'fire' | 'bomb' | 'swap' | 'start' | 'back' | 'quit' | 'mute' | 'scores';
+export type Action = 'up' | 'down' | 'left' | 'right' | 'fire' | 'bomb' | 'swap' | WeaponKind | 'start' | 'back' | 'quit' | 'mute' | 'scores';
 
 export interface Input {
   held: Set<Action>;
@@ -256,6 +256,7 @@ export class Game {
         fire: live && (h.has('fire') || (touch && input.touching)),
         bomb: live && pressed.has('bomb'),
         swap: live && pressed.has('swap'),
+        pick: live ? WEAPONS.find((k) => pressed.has(k)) : undefined,
       };
     };
     return [ship(input.held, input.pressed, true), ship(input.p2.held, input.p2.pressed, false)];

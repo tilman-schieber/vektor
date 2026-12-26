@@ -133,6 +133,8 @@ export interface Controls {
   bomb: boolean;
   /** Step to the next weapon in the arsenal. */
   swap: boolean;
+  /** Straight to this weapon. */
+  pick?: Weapon;
 }
 
 export type WorldState = 'play' | 'clear' | 'over';
@@ -493,7 +495,8 @@ export class World {
     const bankTo = Math.max(-1, Math.min(1, dx + c.dragX * 0.5));
     p.bank += (bankTo - p.bank) * 0.2;
 
-    if (c.swap) this.swap(p);
+    if (c.pick) this.pick(p, c.pick);
+    else if (c.swap) this.swap(p);
     if (c.bomb && p.bombs > 0 && this.bombT < 0) this.dropBomb(p);
     if (c.fire) this.fire(p);
     if (p.cooldown > 0) p.cooldown--;
@@ -506,13 +509,21 @@ export class World {
     const i = WEAPONS.indexOf(p.weapon);
     for (let k = 1; k <= WEAPONS.length; k++) {
       const next = WEAPONS[(i + k) % WEAPONS.length];
-      if (!p.owned.includes(next)) continue;
-      p.weapon = next;
-      p.cooldown = 0;
-      sfx.swap();
-      this.popup(p.x, p.y - 22, `${next.toUpperCase()} ${p.level >= MAX_LEVEL ? 'MAX' : p.level}`);
-      return;
+      if (p.owned.includes(next)) return this.pick(p, next);
     }
+  }
+
+  /** Straight to weapon `k`, or a word that it isn't in the arsenal yet. */
+  private pick(p: Player, k: Weapon) {
+    if (p.weapon === k) return;
+    if (!p.owned.includes(k)) {
+      sfx.deflect();
+      return this.popup(p.x, p.y - 22, `NO ${k.toUpperCase()} YET`);
+    }
+    p.weapon = k;
+    p.cooldown = 0;
+    sfx.swap();
+    this.popup(p.x, p.y - 22, `${k.toUpperCase()} ${p.level >= MAX_LEVEL ? 'MAX' : p.level}`);
   }
 
   /** Gives ship p weapon `k`, if it hasn't got it yet. True if it is new. */

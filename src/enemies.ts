@@ -197,7 +197,9 @@ const bunker: EnemyDef = {
     turn(e, aimAt(w, e.x, e.y), 0.04);
     if (e.y < 20) return;
     const k = e.t % 120;
-    if (k === 60 || k === 70 || k === 80) fan(w, e.x, e.y, e.aim, 1, 0, 2.4);
+    // On the first stage they go easy: two slower shots, not three.
+    const easy = w.loop === 1 && w.stageIdx === 0;
+    if (k === 60 || k === 70 || (k === 80 && !easy)) fan(w, e.x, e.y, e.aim, 1, 0, easy ? 1.9 : 2.4);
     if (w.loop > 1 && k === 110) ring(w, e.x, e.y, 10, 1.4, e.t / 50);
   },
 };
