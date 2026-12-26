@@ -12,10 +12,10 @@
   let run; // the run in progress
 
   async function init() {
-    const [world, rng, sprites, modes, boss, enemies, mid] = await Promise.all([
-      import('/src/world.ts'), import('/node_modules/arcade-kit/src/rng.ts'), import('/src/sprites.ts'), import('/src/modes.ts'), import('/src/boss.ts'), import('/src/enemies.ts'), import('/src/mid.ts'),
+    const [world, rng, sprites, modes, boss, enemies, mid, tricks] = await Promise.all([
+      import('/src/world.ts'), import('/node_modules/arcade-kit/src/rng.ts'), import('/src/sprites.ts'), import('/src/modes.ts'), import('/src/boss.ts'), import('/src/enemies.ts'), import('/src/mid.ts'), import('/src/tricks.ts'),
     ]);
-    M = { ...world, ...rng, has: sprites.has, MODES: modes.MODES, boss, enemies, mid };
+    M = { ...world, ...rng, has: sprites.has, MODES: modes.MODES, boss, enemies, mid, tricks: tricks.TRICKS };
     for (let i = 0; i < 400 && !(window.game && window.sim && M.has('boss/boss')); i++) await new Promise((r) => setTimeout(r, 25));
     if (!window.sim) throw new Error('no window.sim: not a dev build?');
     window.sim(0); // freezes the live loop; we step the game ourselves from here on
@@ -141,10 +141,26 @@
     if (best && bd < 220) return { x: best.x + best.vx * 6, y: Math.max(40, best.y + best.vy * 6), item: true };
 
     const b = w.boss;
+    // How far under a target to sit: the plasma has to get close.
+    const near = p.weapon === 'plasma' ? M.PLASMA_REACH[p.level - 1] : 300;
     if (b && b.dying < 0) {
+      // The iron ball: under it, to push it back. An ice wall: under one block of it.
+      const ball = w.enemies.find((e) => e.def === M.tricks.ball && !e.dead && e.y < p.y - 20);
+      if (ball) return { x: ball.x, y: PREF_Y + 30 };
+      const ice = w.enemies.filter((e) => e.def === M.tricks.iceBlock && !e.dead && e.y > b.y + 40 && e.y < p.y);
+      if (ice.length) {
+        const q = ice.reduce((a, e) => (Math.abs(e.x - p.x) < Math.abs(a.x - p.x) ? e : a));
+        return { x: q.x, y: PREF_Y + 30 };
+      }
+      const relays = b.relays.filter((r) => !r.e.dead).map((r) => r.e);
+      if (relays.length) return { x: relays[0].x, y: Math.min(PREF_Y, relays[0].y + near * 0.8) };
+      // Hasn't got what the shield calls for: the carrier that brings it.
+      const supply = b.aura && !p.owned.includes(b.aura.weapon) && w.enemies.find((e) => e.def.name === 'carrier' && e.drop === b.aura.weapon && !e.dead && e.y > 0);
+      if (supply) return { x: supply.x, y: Math.min(PREF_Y, supply.y + near * 0.8) };
+      if (b.aura) return { x: b.x, y: Math.min(PREF_Y, b.y + b.aura.ry + near * 0.8) };
       const pods = b.pods.filter((q) => !q.dead);
       const tgt = pods.length ? pods.reduce((a, q) => (Math.abs(q.x - p.x) < Math.abs(a.x - p.x) ? q : a)) : b.core;
-      return { x: tgt.x, y: Math.max(PREF_Y, tgt.y + 110) };
+      return { x: tgt.x, y: Math.min(Math.max(PREF_Y, tgt.y + 110), tgt.y + near * 0.85) };
     }
 
     let tgt = null, tc = 1e9;
@@ -159,13 +175,20 @@
   }
 
   /**
-   * The weapon to fly with: --weapon if given and owned; else the laser on a boss, the plasma when
+   * The weapon to fly with: what a coloured shield or a trick calls for; else --weapon if given and
+   * owned; else what the boss is weak to (or the laser), the plasma when
    * air enemies crowd in, the vulcan otherwise.
    */
   function wantWeapon(w, p, B) {
     const has = (k) => p.owned.includes(k);
+    const b = w.boss && w.boss.dying < 0 ? w.boss : null;
+    const ball = w.enemies.some((e) => e.def === M.tricks.ball && !e.dead);
+    const close = w.enemies.find((e) => e.def.only && !e.dead && Math.hypot(e.x - p.x, e.y - p.y) < 110);
+    const need = (ball ? 'vulcan' : null) ?? close?.def.only ?? b?.aura?.weapon ?? (b?.relays.length ? 'plasma' : null) ?? w.mid?.aura?.weapon;
+    if (need && has(need)) return need;
     if (B.weapon) return has(B.weapon) ? B.weapon : p.weapon;
-    if (w.boss && w.boss.dying < 0 && has('laser')) return 'laser';
+    const weak = b ? b.def.weak ?? 'laser' : w.mid?.def.weak;
+    if (weak && has(weak)) return weak;
     const crowd = w.enemies.filter((e) => isAir(e) && !e.hidden && e.y > 0 && e.y < H && Math.hypot(e.x - p.x, e.y - p.y) < 160).length;
     if (crowd >= 4 && has('plasma')) return 'plasma';
     return has('vulcan') ? 'vulcan' : p.weapon;
@@ -437,6 +460,7 @@
     if (cfg.power) for (const q of w.players) Object.assign(q, { level: cfg.power.level, peak: cfg.power.level, missiles: cfg.power.missiles });
     // A weapon to test: in hand from the start.
     if (cfg.weapon) for (const q of w.players) (w.arm(q, cfg.weapon), (q.weapon = cfg.weapon));
+    if (cfg.arsenal) for (const q of w.players) for (const k of M.enemies.WEAPONS) w.arm(q, k);
     w.god = !!cfg.god;
     // Straight to the boss, like the debug B key.
     if (cfg.bossOnly) w.skipTo(w.stage.length - 20);

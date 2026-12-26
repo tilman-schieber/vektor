@@ -1,6 +1,6 @@
 // Stage 5: the volcano. Over the basalt fields and their lava lake, along the lava rivers, across
 // the ash plains and into the crater, where the fortress sits.
-import { Stage, Wave, dive, sweep, swoop, gun, cargo, tanks, scramble, heavy, swarm, chopper, loops, cross, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, scramble, heavy, swarm, chopper, loops, cross, both } from './stage';
 import { serpent } from './mid';
 import { COLS, TILE, noise } from './terrain';
 import { CRATER } from './boss';
@@ -95,7 +95,7 @@ const WAVES: Wave[] = [
   { at: 2560, run: both(heavy(70), heavy(170)) },
   { at: 2700, run: both(silos(40, 120, 200), swoop(120, 160)) },
   { at: 2840, run: loops(180, 5, 110) },
-  { at: 2960, run: both(gun(60, 60), gun(180, 90)) },
+  { at: 2960, run: both(shielded('plasma', 60, 60), gun(180, 90)) },
   { at: 3120, run: both(tanks(-12, 4, 0.6, 0, 90), chopper(200, 70)) },
   { at: 3260, run: swarm(80, 8) },
   { at: 3300, run: swarm(160, 8) },
@@ -106,7 +106,7 @@ const WAVES: Wave[] = [
   { at: 3800, run: both(silos(60, 180), cross(3)) },
   { at: 3940, run: cargo(100, 'missile') },
   { at: 4040, run: both(chopper(40, 80), chopper(200, 110), dive(120, 5)) },
-  { at: 4180, run: both(gun(70, 70), gun(170, 70)) },
+  { at: 4180, run: both(shielded('laser', 70, 70), shielded('vulcan', 170, 70)) },
   { at: 4320, run: silos(40, 200) },
   { at: 4420, run: cargo(120, 'bomb') },
 ];

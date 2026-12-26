@@ -4,6 +4,8 @@ import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, pop
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, shieldGap } from './mid';
 import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, MORTAR_FUSE, MORTAR_R, CHARGE_FRAMES } from './boss';
+import { Aura } from './aura';
+import { TRICKS, SPARK_LIFE } from './tricks';
 import { STAGES } from './stages';
 import { Terrain, TILE } from './terrain';
 import { MAX_SCORES } from './scores';
@@ -484,6 +486,139 @@ function drawBoss(ctx: Ctx, b: Boss, frame: number) {
   }
 }
 
+/** Each weapon's colour as r,g,b: its shield, and the rockets only it brings down. */
+const AURA_RGB: Record<WeaponKind, string> = { vulcan: '248,72,48', laser: '60,170,252', plasma: '184,88,252' };
+
+/** A coloured shield: a glassy bubble with a honeycomb shimmer, thinner and flickering as it wears down. */
+function drawAura(ctx: Ctx, a: Aura, cx: number, cy: number, frame: number) {
+  const rgb = AURA_RGB[a.weapon], left = Math.max(0, a.hp / a.max);
+  // Swells into place, and flickers when nearly gone.
+  const k = Math.min(1, a.t / 20);
+  if (left < 0.25 && frame % 6 < 2) return;
+  const x = Math.round(cx), y = Math.round(cy), rx = a.rx * k, ry = a.ry * k;
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = `rgba(${rgb},${a.flash ? 0.4 : 0.2})`;
+  ctx.fillRect(x - rx, y - ry, rx * 2, ry * 2);
+  // Cells that light up in a slow wave.
+  for (let r = 0, py = -ry; py < ry; r++, py += 9)
+    for (let px = -rx + (r % 2) * 5; px < rx; px += 10) {
+      const glow = Math.sin(px / 14 + py / 9 + frame / 9);
+      if (glow < 0.3) continue;
+      ctx.fillStyle = `rgba(${rgb},${0.25 + glow * 0.3})`;
+      ctx.fillRect(Math.round(x + px), Math.round(y + py), 5, 2);
+      ctx.fillRect(Math.round(x + px) + 1, Math.round(y + py) - 1, 3, 4);
+    }
+  ctx.restore();
+  for (const [width, color] of [[5, `rgba(${rgb},0.35)`], [1 + left * 1.5, a.flash ? WHITE : `rgb(${rgb})`]] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** The bosses' trick weapons (see tricks.ts), drawn in code. True if e is one of them. */
+function drawTrick(ctx: Ctx, e: Enemy, w: World, frame: number) {
+  const x = Math.round(e.x), y = Math.round(e.y);
+  const sx = Math.sin(e.aim), sy = Math.cos(e.aim);
+  // A body of discs along the way it flies: [how far forward, radius, colour].
+  const body = (parts: [number, number, string][]) => parts.forEach(([d, r, c]) => disc(ctx, e.x + sx * d, e.y + sy * d, r, c));
+  const flame = (d: number, r: number) => disc(ctx, e.x - sx * d, e.y - sy * d, r + (frame % 3) * 0.6, frame % 2 ? '#f8d838' : '#f87800');
+  switch (e.def) {
+    case TRICKS.torpedo:
+      disc(ctx, x, y, 12, `rgba(${AURA_RGB.laser},${0.22 + Math.sin(frame / 5) * 0.08})`);
+      flame(12, 2.5);
+      body([[-8, 4.5, '#000'], [-4, 5.5, '#000'], [0, 5.5, '#000'], [4, 5.5, '#000'], [8, 4, '#000']]);
+      body([[-8, 3.5, '#2060b8'], [-4, 4.5, '#3c90f0'], [0, 4.5, '#3c90f0'], [4, 4.5, '#a8d8fc'], [8, 3, e.flash ? WHITE : '#fcfcfc']]);
+      return true;
+    case TRICKS.dart:
+      flame(7, 1.5);
+      body([[-5, 3.5, '#000'], [-1, 4, '#000'], [3, 3.5, '#000'], [6, 2.5, '#000']]);
+      body([[-5, 2.5, '#a01810'], [-1, 3, '#f84830'], [3, 2.5, '#f88060'], [6, 1.5, WHITE]]);
+      return true;
+    case TRICKS.spark: {
+      // It crackles faster just before it bursts.
+      const hot = e.t > SPARK_LIFE - 50 && frame % 6 < 3;
+      disc(ctx, x, y, 10 + (frame % 3), `rgba(${AURA_RGB.plasma},0.3)`);
+      disc(ctx, x, y, 6, '#000');
+      disc(ctx, x, y, 5, hot ? '#f8a8f8' : '#a040f0');
+      disc(ctx, x, y, 2.5, WHITE);
+      ctx.strokeStyle = '#e0b0fc';
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 4; k++) {
+        const a = (hash(k * 71 + (frame >> 1) + x) % 628) / 100, b = a + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(a) * 5, y + Math.sin(a) * 5);
+        ctx.lineTo(x + Math.cos(b) * 9, y + Math.sin(b) * 9);
+        ctx.lineTo(x + Math.cos(a) * 12, y + Math.sin(a) * 12);
+        ctx.stroke();
+      }
+      return true;
+    }
+    case TRICKS.ball: {
+      disc(ctx, x + 5, y + 8, 12, 'rgba(0,0,0,0.35)');
+      disc(ctx, x, y, 13, '#000');
+      disc(ctx, x, y, 12, e.flash ? '#f8b080' : '#686870');
+      disc(ctx, x - 3, y - 3, 7, e.flash ? '#fce0c0' : '#9098a0');
+      disc(ctx, x - 5, y - 5, 2, WHITE);
+      // Rivets that roll with it, and a red arrow: this way.
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.257 + e.y / 12;
+        disc(ctx, x + Math.cos(a) * 9, y + Math.sin(a) * 9, 1.2, '#303038');
+      }
+      if ((frame >> 3) % 2) {
+        ctx.fillStyle = `rgb(${AURA_RGB.vulcan})`;
+        for (let k = 0; k < 4; k++) ctx.fillRect(x - k, y - 4 + k, 1 + k * 2, 1);
+        ctx.fillRect(x - 1, y, 3, 5);
+      }
+      return true;
+    }
+    case TRICKS.iceBlock: {
+      const worn = e.hp < (e.maxHp ?? e.hp) * 0.6;
+      ctx.fillStyle = '#103050';
+      ctx.fillRect(x - 13, y - 11, 27, 22);
+      ctx.fillStyle = e.flash ? WHITE : '#78c0e8';
+      ctx.fillRect(x - 12, y - 10, 25, 20);
+      ctx.fillStyle = '#c8ecfc';
+      ctx.fillRect(x - 12, y - 10, 25, 3);
+      ctx.fillRect(x - 12, y - 10, 3, 20);
+      ctx.fillStyle = '#4888b8';
+      ctx.fillRect(x - 9, y + 7, 22, 3);
+      ctx.fillStyle = WHITE;
+      ctx.fillRect(x - 6, y - 4, 6, 1);
+      ctx.fillRect(x - 6, y - 4, 1, 5);
+      if (worn) {
+        ctx.fillStyle = '#103050';
+        for (let k = 0; k < 9; k++) ctx.fillRect(x - 2 + ((hash(k + 5) % 5) - 2) + (k >> 1), y - 9 + k * 2, 2, 2);
+      }
+      return true;
+    }
+    case TRICKS.relay: {
+      // A pylon with a live wire to the core.
+      const b = w.boss;
+      if (b) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = frame % 4 < 2 ? '#a8f8d0' : '#30c888';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let k = 1; k < 6; k++) ctx.lineTo(x + ((b.coreX - x) * k) / 6 + (hash(k * 13 + frame) % 7) - 3, y + ((b.coreY - y) * k) / 6);
+        ctx.lineTo(b.coreX, b.coreY);
+        ctx.stroke();
+      }
+      disc(ctx, x, y, 10, '#000');
+      disc(ctx, x, y, 9, e.flash ? WHITE : '#485868');
+      disc(ctx, x, y, 6, '#202830');
+      disc(ctx, x, y, 3 + ((frame >> 3) % 2), '#58f8a8');
+      return true;
+    }
+  }
+  return false;
+}
+
 /** A boss's searchlight and mortar markers, on the ground. */
 function drawBossGround(ctx: Ctx, b: Boss, frame: number) {
   if (b.dying >= 0) return;
@@ -789,7 +924,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   w.terrain.draw(ctx, w.dist, w.frame);
   if (w.terrain.ground.space) drawSpace(ctx, w);
   for (const wr of w.wrecks) drawAt(ctx, spr('enemies/wreck'), wr.x, wr.y);
-  for (const e of w.enemies) if (e.def.ground) drawGroundEnemy(ctx, e, w, frame);
+  for (const e of w.enemies) if (e.def.ground && e.def.sprite) drawGroundEnemy(ctx, e, w, frame);
   for (const it of w.items) if (it.kind === 'medal') drawItem(ctx, it, frame);
   if (w.boss) drawBossGround(ctx, w.boss, frame);
   if (w.boss?.def.ground) drawBoss(ctx, w.boss, frame);
@@ -809,8 +944,10 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   for (const s of w.shots) drawShot(ctx, s, frame);
   drawBolts(ctx, w, frame);
   if (b && !b.def.ground) drawBoss(ctx, b, frame);
+  // Over the shots, so they strike the bubble rather than fly across it.
+  if (b?.aura) drawAura(ctx, b.aura, b.x, b.y, frame);
   for (const e of w.enemies) {
-    if (e.def.ground || !e.def.sprite) continue;
+    if (drawTrick(ctx, e, w, frame) || e.def.ground || !e.def.sprite) continue;
     if (e.def.name === 'stealth') {
       drawStealth(ctx, e, frame);
       continue;
@@ -836,6 +973,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
       ctx.fillRect(Math.round(e.x - (e.vx / len) * 8) - 1, Math.round(e.y - (e.vy / len) * 8) - 1, 2, 2);
     }
   }
+  for (const e of w.enemies) if (e.aura) drawAura(ctx, e.aura, e.x, e.y, frame);
   for (const it of w.items) if (it.kind !== 'medal') drawItem(ctx, it, frame);
   for (const b of w.blasts) if (!b.ground) drawBlast(ctx, b);
   for (const q of w.particles) {
@@ -903,6 +1041,7 @@ function drawHud(ctx: Ctx, game: Game, w: World, frame: number) {
     ctx.fillRect(60, 15, 120, 3);
     ctx.fillStyle = m.flash ? WHITE : GOLD;
     ctx.fillRect(60, 15, Math.ceil(120 * Math.max(0, m.hp / (m.maxHp ?? m.hp))), 3);
+    drawAnswer(ctx, 60, 120, m.aura, m.def.weak, frame);
   }
   if (w.boss && w.boss.dying < 0 && w.boss.phase > 0) {
     // Boss health: the pods, then the core.
@@ -915,7 +1054,31 @@ function drawHud(ctx: Ctx, game: Game, w: World, frame: number) {
     ctx.fillRect(40, 15, 160, 3);
     ctx.fillStyle = b.open ? ((frame >> 2) % 2 ? RED : '#f87800') : YELLOW;
     ctx.fillRect(40, 15, Math.ceil(160 * Math.max(0, left)), 3);
+    drawAnswer(ctx, 40, 160, b.aura, b.def.weak, frame);
   }
+}
+
+const centredShadow = (ctx: Ctx, text: string, y: number, color: string) => drawTextShadow(ctx, text, Math.round(W / 2 - textWidth(text) / 2), y, color);
+
+/**
+ * What to fight it with, left of a health bar: the letter of the weapon that gets through its shield,
+ * blinking, with the shield's own bar under the health; without a shield, the weapon it is weak to.
+ */
+function drawAnswer(ctx: Ctx, x: number, wd: number, a: Aura | null | undefined, weak: WeaponKind | undefined, frame: number) {
+  const k = a?.weapon ?? weak;
+  if (!k) return;
+  const [color, letter] = WEAPON_LOOK[k];
+  ctx.fillStyle = a && (frame >> 3) % 2 ? WHITE : '#000';
+  ctx.fillRect(x - 13, 12, 11, 11);
+  ctx.fillStyle = color;
+  ctx.fillRect(x - 12, 13, 9, 9);
+  drawText(ctx, letter, x - 10, 14, '#000');
+  if (!a) return;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(x - 1, 19, wd + 2, 4);
+  ctx.fillStyle = a.flash ? WHITE : color;
+  ctx.fillRect(x, 19, Math.ceil(wd * Math.max(0, a.hp / a.max)), 3);
+  if (a.t < 170 && (frame >> 3) % 3) centredShadow(ctx, `SHIELD: USE ${k.toUpperCase()}`, 27, color);
 }
 
 /**
@@ -1014,21 +1177,28 @@ function warningCard(ctx: Ctx, w: World, frame: number) {
   const t = 'WARNING';
   if ((frame >> 4) % 2 === 0) drawTextScaled(ctx, t, Math.round(W / 2 - textWidth(t)), 122, 2, WHITE);
   if (age < 30) return;
-  drawTextCentered(ctx, w.stage.boss.name, W / 2, 145, YELLOW);
+  drawTextCentered(ctx, w.stage.boss.name, W / 2, 143, YELLOW);
   const sub = 'APPROACHING';
-  drawTextCentered(ctx, sub.slice(0, Math.floor((age - 30) / 4)).padEnd(sub.length, ' '), W / 2, 158, LIGHT);
+  drawTextCentered(ctx, sub.slice(0, Math.floor((age - 30) / 4)).padEnd(sub.length, ' '), W / 2, 153, LIGHT);
+  weakLine(ctx, w.stage.boss.weak, 163);
+}
+
+/** WEAK TO and the weapon, in its colour. */
+function weakLine(ctx: Ctx, k: WeaponKind | undefined, y: number) {
+  if (k) centredShadow(ctx, `WEAK TO ${k.toUpperCase()}`, y, WEAPON_LOOK[k][0]);
 }
 
 /** A mid-boss coming in: a yellow band with CAUTION and its name. */
 function cautionCard(ctx: Ctx, w: World, frame: number) {
   if (w.midCard <= 0 || !w.mid) return;
   ctx.fillStyle = 'rgba(248,184,0,0.3)';
-  ctx.fillRect(0, 126, W, 36);
+  ctx.fillRect(0, 126, W, 44);
   ctx.fillStyle = GOLD;
   ctx.fillRect(0, 126, W, 1);
-  ctx.fillRect(0, 161, W, 1);
+  ctx.fillRect(0, 169, W, 1);
   if ((frame >> 3) % 2 === 0) drawTextCentered(ctx, 'CAUTION', W / 2, 133, YELLOW);
-  drawTextCentered(ctx, w.mid.def.mid!, W / 2, 147, WHITE);
+  drawTextCentered(ctx, w.mid.def.mid!, W / 2, 145, WHITE);
+  weakLine(ctx, w.mid.def.weak, 157);
 }
 
 function drawPause(ctx: Ctx, w: World) {

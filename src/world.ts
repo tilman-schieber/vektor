@@ -1,8 +1,9 @@
 // The simulation: scrolling, the player, shots, enemies, bullets, items, bombs and the boss.
 import { W, H } from './draw';
-import { Enemy, EnemyDef, ItemKind, WeaponKind, WEAPONS, ENEMIES, makeEnemy, gone } from './enemies';
+import { Enemy, EnemyDef, HitBy, ItemKind, WeaponKind, WEAPONS, ENEMIES, makeEnemy, gone } from './enemies';
 import { Bullet, ring, stepNeedle, stepFrost, frost } from './bullets';
 import { Boss } from './boss';
+import { Aura, AURA_BITE, auraEdge, inAura } from './aura';
 import { Terrain } from './terrain';
 import { STAGES } from './stages';
 import type { Stage } from './stage';
@@ -148,9 +149,20 @@ const PLASMA_RATE = 6;
 const LASER_VS_BOSS = 0.65;
 /** And of a plasma bolt's: its chain hits every part at once. */
 const PLASMA_VS_BOSS = 0.6;
-/** Plasma, per level: how far the first bolt reaches, and how far it jumps on. At MAX both span the screen. */
-const PLASMA_REACH = [140, 190, 250, 320, 400];
-const PLASMA_JUMP = [70, 110, 170, 260, 400];
+/** Plasma, per level: how far the first bolt reaches, and how far it jumps on. At MAX about half the screen. */
+export const PLASMA_REACH = [110, 125, 140, 155, 170];
+const PLASMA_JUMP = [50, 58, 66, 74, 82];
+/** What is left of a bolt's bite after each jump. */
+const PLASMA_FADE = 0.85;
+/** Bolts leave enemies above this row alone, so they get to come on screen first. */
+const PLASMA_TOP = 18;
+/** Damage to something weak to the weapon, and to it from the other weapons. */
+const WEAK_BITE = 1.5;
+const DULL_BITE = 0.8;
+/** The part of any shield a bomb takes with each of its 14 blasts. */
+const BOMB_VS_AURA = 0.08;
+/** Frames between supply carriers while nobody has the weapon a fight calls for. */
+const SUPPLY_EVERY = 60 * 9;
 
 /** A plasma bolt for the screen: the points it runs through, frames it has shown, and the weapon level. */
 export interface Bolt {
@@ -207,6 +219,9 @@ export class World {
   private waveIdx = 0;
   /** This stage's extra 2-player carrier has come. */
   private duoOrb = false;
+  /** Frames until another USE ... hint may show, and until the next supply carrier. */
+  private hintT = 0;
+  private supplyT = 60;
   private later: { at: number; fn: () => void }[] = [];
 
   /** Easy mode: ships carry a shield. */
@@ -327,6 +342,7 @@ export class World {
     this.boss = null;
     this.mid = null;
     this.midCard = 0;
+    this.supplyT = 60;
     this.misses = 0;
     this.state = 'play';
     this.stateTimer = 0;
@@ -371,6 +387,7 @@ export class World {
     this.updateShots();
     if (this.boss) this.boss.update(this);
     this.updateEnemies();
+    this.supply();
     this.updateBullets();
     this.updateItems();
     this.updateBomb();
@@ -397,6 +414,27 @@ export class World {
       sfx.warning();
     }
     if (this.warning > 0 && --this.warning === 0) this.boss = new Boss(this, this.stage.boss);
+  }
+
+  /**
+   * A boss that calls for a weapon nobody has must not be a dead end: a carrier brings it, again and
+   * again until someone picks it up.
+   */
+  private supply() {
+    if (this.hintT > 0) this.hintT--;
+    if (this.state !== 'play') return;
+    const b = this.boss && this.boss.dying < 0 ? this.boss : null;
+    const need = b?.aura?.weapon ?? this.mid?.aura?.weapon ?? (b ? this.enemies.find((e) => e.def.only && !this.owned(e.def.only))?.def.only : undefined);
+    if (!need || this.owned(need)) return;
+    if (this.supplyT > 0) return void this.supplyT--;
+    if (this.items.some((it) => it.kind === need) || this.enemies.some((e) => e.def === ENEMIES.carrier && e.drop === need)) return;
+    this.supplyT = SUPPLY_EVERY;
+    this.spawn(ENEMIES.carrier, this.target(W / 2, H).x < W / 2 ? 30 : W - 30, -20, [], need);
+  }
+
+  /** Some ship still in the game has weapon k. */
+  private owned(k: Weapon) {
+    return this.players.some((p) => (p.alive || p.lives > 0) && p.owned.includes(k));
   }
 
   /** The boss is down: everything still flying turns into points. */
@@ -486,33 +524,90 @@ export class World {
 
   /**
    * Plasma: a bolt to the nearest enemy in reach, then on from each to the nearest not yet hit,
-   * level + 1 in all. Strong on many small ones, and needs no aiming; boss armour blunts it.
+   * level + 1 in all, a little weaker with every jump. Strong on many small ones, and needs no
+   * aiming; but it only reaches so far.
    */
   private zap(p: Player) {
-    const dmg = 1.2 + p.level * 0.3;
-    const hittable = (e: Enemy) => !e.dead && !e.hidden && !e.armored && e.hp > 0 && e.x > 0 && e.x < W && e.y > 0 && e.y < H;
+    let dmg = 1.2 + p.level * 0.3;
     const pts = [p.x, p.y - 12];
     const hit = new Set<Enemy>();
     let x = p.x, y = p.y - 12, reach = PLASMA_REACH[p.level - 1];
     for (let n = 0; n <= p.level; n++) {
-      let best: Enemy | null = null, bd = Infinity;
+      let best: Enemy | null = null, bd = Infinity, bx = 0, by = 0;
       for (const e of this.enemies) {
-        if (hit.has(e) || !hittable(e) || this.behindShield(e, x, y)) continue;
-        // Ahead of the ship counts as nearer.
-        const d = Math.hypot(e.x - x, e.y - y) + (n === 0 && e.y > p.y ? 40 : 0);
-        if (d < reach && d < bd) (bd = d), (best = e);
+        if (hit.has(e) || e.dead || e.hidden || e.hp <= 0) continue;
+        const a = this.auraOf(e);
+        // A shielded boss is struck once, on its shield.
+        if (a ? e.def.name === 'part' && e !== this.boss?.core : e.armored) continue;
+        const [ax, ay] = a ? auraEdge(a, ...this.auraAt(e), x, y) : [e.x, e.y];
+        if (ax <= 0 || ax >= W || ay <= PLASMA_TOP || ay >= H || this.behindShield(e, x, y)) continue;
+        const d = Math.hypot(ax - x, ay - y);
+        if (d >= reach) continue;
+        // What it can't hurt comes last, and never as a stepping stone. Ahead of the ship counts as nearer.
+        const dull = !this.bites(e, 'plasma');
+        if (dull && n > 0) continue;
+        const rank = d + (dull ? 1000 : 0) + (n === 0 && ay > p.y ? 40 : 0);
+        if (rank < bd) (bd = rank), (best = e), (bx = ax), (by = ay);
       }
       if (!best) break;
       hit.add(best);
-      pts.push(best.x, best.y);
-      x = best.x;
-      y = best.y;
+      pts.push((x = bx), (y = by));
+      this.damage(best, best.def.name === 'part' && !this.boss?.aura ? dmg * PLASMA_VS_BOSS : dmg, 'plasma', bx, by);
+      if (bd >= 1000) break;
+      dmg *= PLASMA_FADE;
       reach = PLASMA_JUMP[p.level - 1];
     }
     // Nothing in reach: a short crackle off the nose.
     if (!hit.size) pts.push(p.x + (this.rng() - 0.5) * 16, p.y - 30 - this.rng() * 10);
     this.bolts.push({ pts, t: 0, level: p.level });
-    for (const e of hit) this.damage(e, e.def.name === 'part' ? dmg * PLASMA_VS_BOSS : dmg);
+  }
+
+  // ---------- coloured shields ----------
+
+  /** The shield that covers e: its own, or for a piece of the boss, the boss's. */
+  private auraOf(e: Enemy): Aura | null | undefined {
+    return e.def.name === 'part' ? this.boss?.aura : e.aura;
+  }
+
+  /** The middle of the shield that covers e. */
+  private auraAt(e: Enemy): [number, number] {
+    return e.def.name === 'part' && this.boss ? [this.boss.x, this.boss.y] : [e.x, e.y];
+  }
+
+  /** Weapon `by` can do something to e, as it is now. */
+  private bites(e: Enemy, by: HitBy) {
+    const a = this.auraOf(e);
+    if (a) return a.weapon === by;
+    if (e.def.onHit) return by === 'vulcan';
+    return !e.def.only || e.def.only === by;
+  }
+
+  /** A shot that does nothing: a spark, and now and then a word on what would. */
+  deflect(x: number, y: number, need: Weapon, by?: HitBy) {
+    sfx.deflect();
+    this.particles.push({ x, y, vx: (this.rng() - 0.5) * 2, vy: 0.8, life: 8, color: '#c8c8c8' });
+    if (by === 'missile' || this.hintT > 0) return;
+    this.hintT = 100;
+    this.popup(x, y + 14, `USE ${need.toUpperCase()}!`);
+  }
+
+  /** A hit on a coloured shield, at (x, y). Without `by` it is a blast, which any shield feels. */
+  hitAura(a: Aura, x: number, y: number, dmg: number, by?: HitBy) {
+    if (by && by !== a.weapon) return this.deflect(x, y, a.weapon, by);
+    a.hp -= by ? dmg * AURA_BITE[a.weapon] : dmg;
+    a.flash = 3;
+    sfx.hit();
+    if (a.hp > 0) return;
+    this.addScore(3000);
+    this.shake = Math.max(this.shake, 12);
+    sfx.shieldDown();
+    if (this.boss?.aura === a) this.boss.auraBroken(this);
+    for (const e of this.enemies)
+      if (e.aura === a) {
+        e.aura = undefined;
+        this.debris(e.x, e.y, 24, '#fcfcfc');
+        this.popup(e.x, e.y + 20, 'SHIELD DOWN');
+      }
   }
 
   /** True if a shield (the frigate's) stands between (x, y) and e: a bolt only gets in through its gap. */
@@ -628,7 +723,7 @@ export class World {
     }
     let best: Enemy | null = null, bd = Infinity;
     for (const e of this.enemies) {
-      if (e.dead || e.armored || e.hidden || e.y < -10) continue;
+      if (e.dead || e.armored || e.hidden || e.y < -10 || !this.bites(e, 'missile')) continue;
       const d = Math.hypot(e.x - s.x, e.y - s.y);
       if (d < bd) (bd = d), (best = e);
     }
@@ -655,18 +750,29 @@ export class World {
       e.y += e.vy;
       e.t++;
       if (e.flash > 0) e.flash--;
+      if (e.aura) {
+        e.aura.t++;
+        if (e.aura.flash > 0) e.aura.flash--;
+      }
       if (e.x > -8 && e.x < W + 8 && e.y > -8 && e.y < H + 8) e.seen = true;
       if (e.def.name !== 'part' && gone(e)) e.dead = true;
     }
     this.enemies = this.enemies.filter((e) => !e.dead);
   }
 
-  damage(e: Enemy, dmg: number) {
+  /** Hurts e with `by` (nothing: a bomb or a blast, which gets through everything), striking it at (x, y). */
+  damage(e: Enemy, dmg: number, by?: HitBy, x = e.x, y = e.y) {
     if (e.dead) return;
+    const a = this.auraOf(e);
+    if (a) return this.hitAura(a, x, y, dmg, by);
+    if (by && e.def.onHit) return e.def.onHit(e, this, by);
+    if (by && e.def.only && e.def.only !== by) return this.deflect(x, y, e.def.only, by);
     if (e.armored) {
       sfx.hit();
       return;
     }
+    const weak = e.def.name === 'part' ? this.boss?.def.weak : e.def.weak;
+    if (weak && by && by !== 'missile') dmg *= by === weak ? WEAK_BITE : DULL_BITE;
     e.hp -= dmg;
     e.flash = 3;
     sfx.hit();
@@ -804,7 +910,10 @@ export class World {
       this.bullets = [];
     }
     if (this.bombT < 90 && this.bombT % 6 === 0) {
-      for (const e of this.enemies) if (e.y > -8 && e.y < H + 8) this.damage(e, e.def.name === 'part' ? 2 : 6);
+      // Shields first, each once; what they cover is safe until they break.
+      if (this.boss?.aura) this.hitAura(this.boss.aura, this.boss.x, this.boss.y, this.boss.aura.max * BOMB_VS_AURA);
+      else for (const e of this.enemies) if (e.def.name === 'part' && e.y > -8) this.damage(e, 2);
+      for (const e of this.enemies) if (e.def.name !== 'part' && e.y > -8 && e.y < H + 8) this.damage(e, e.aura ? e.aura.max * BOMB_VS_AURA : 6);
       this.blast(this.bombX + (this.rng() - 0.5) * 140, this.bombY + (this.rng() - 0.5) * 140, this.rng() < 0.3, false);
     }
     if (this.bombT > 120) this.bombT = -1;
@@ -858,8 +967,20 @@ export class World {
 
   private collide() {
     for (const s of this.shots) {
+      const b = this.boss;
+      if (b?.aura && inAura(b.aura, b.x, b.y, s.x, s.y)) {
+        s.dead = true;
+        this.hitAura(b.aura, s.x, s.y, s.dmg, s.kind);
+        continue;
+      }
       for (const e of this.enemies) {
         if (e.dead || s.dead || e.hidden) continue;
+        if (e.aura) {
+          if (!inAura(e.aura, e.x, e.y, s.x, s.y)) continue;
+          s.dead = true;
+          this.hitAura(e.aura, s.x, s.y, s.dmg, s.kind);
+          continue;
+        }
         // A shield stops the shot where it meets it.
         if (e.def.blocks?.(e, s.x, s.y)) {
           s.dead = true;
@@ -875,10 +996,10 @@ export class World {
         if (s.kind === 'laser') {
           if (s.hit!.has(e)) continue;
           s.hit!.add(e);
-          if (e.armored) s.dead = true;
+          if (e.armored || !this.bites(e, 'laser')) s.dead = true;
         } else s.dead = true;
         // Boss armour takes the edge off a laser, so it isn't the only weapon worth having there.
-        this.damage(e, s.kind === 'laser' && e.def.name === 'part' ? s.dmg * LASER_VS_BOSS : s.dmg);
+        this.damage(e, s.kind === 'laser' && e.def.name === 'part' ? s.dmg * LASER_VS_BOSS : s.dmg, s.kind, s.x, s.y);
         if (s.dead) this.particles.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 4, color: '#fcfcfc' });
       }
     }

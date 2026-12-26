@@ -3,7 +3,8 @@
 import type { World } from './world';
 import type { Ground } from './terrain';
 import type { BossDef } from './boss';
-import { ENEMIES, ItemKind } from './enemies';
+import { ENEMIES, ItemKind, WeaponKind } from './enemies';
+import { makeAura } from './aura';
 import { W, H } from './draw';
 
 export interface Wave {
@@ -42,6 +43,10 @@ export const swoop = (cx: number, turn: number): Run => (w) => {
 };
 
 export const gun = (x: number, row = 70, drop?: ItemKind): Run => (w) => void w.spawn(gunship, x, -30, [row], drop);
+/** A gunship behind a coloured shield. */
+export const shielded = (k: WeaponKind, x: number, row = 70): Run => (w) => {
+  w.spawn(gunship, x, -30, [row]).aura = makeAura(k, 30 * w.toughness, 31, 31);
+};
 export const cargo = (x: number, drop: ItemKind = 'vulcan'): Run => (w) => void w.spawn(carrier, x, -20, [], drop);
 
 /** Tanks rolling in a column from the top, or across from a side when vx is set. */
