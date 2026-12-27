@@ -72,7 +72,12 @@ const P2_KEYS: Record<string, Action> = {
   Slash: 'bomb',
   ShiftRight: 'bomb',
   Comma: 'swap',
+  Digit8: 'vulcan',
+  Digit9: 'laser',
+  Digit0: 'plasma',
 };
+/** Straight to a weapon, by key position: on some layouts the digits need Shift. In debug mode they pick the stage. */
+const WEAPON_KEYS: Record<string, Action> = { Digit1: 'vulcan', Digit2: 'laser', Digit3: 'plasma', Numpad1: 'vulcan', Numpad2: 'laser', Numpad3: 'plasma' };
 /** Player 2's keys and pad count as player 2's only in a 2-player game, while the ships fly. */
 const twoFlying = () => game.settings.players > 1 && (game.phase === 'play' || game.phase === 'clear' || game.phase === 'ending');
 const p2Keys = new Set<string>();
@@ -95,7 +100,7 @@ addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (/^[a-z0-9]$/i.test(e.key) && !e.repeat) input.typed.push(e.key.toUpperCase());
   else if (e.key === 'Backspace' || (e.key === 'Enter' && !e.repeat)) input.typed.push(e.key);
-  const a = actionFor(key);
+  const a = actionFor(key) ?? (game.phase === 'play' && !game.debug ? WEAPON_KEYS[e.code] : undefined);
   if (a || e.key === 'Backspace') e.preventDefault();
   heldKeys.set(e.code, key);
   if (!e.repeat && a) input.pressed.add(a);

@@ -133,12 +133,17 @@ export interface Controls {
   bomb: boolean;
   /** Step to the next weapon in the arsenal. */
   swap: boolean;
+  /** Straight to this weapon. */
+  pick?: Weapon;
 }
 
 export type WorldState = 'play' | 'clear' | 'over';
 
 /** Hands off the controls. */
 export const NO_CONTROLS: Controls = { dx: 0, dy: 0, dragX: 0, dragY: 0, fire: false, bomb: false, swap: false };
+
+/** Power for a game that begins at each stage: weapon level, missiles, and how many of WEAPONS. */
+const START_POWER: [number, number, number][] = [[1, 0, 1], [2, 2, 2], [3, 3, 3], [4, 3, 3], [4, 4, 3], [4, 4, 3]];
 
 const PLAYER_SPEED = 2;
 const SCROLL = 0.5;
@@ -348,6 +353,13 @@ export class World {
     this.stateTimer = 0;
   }
 
+  /** A game that begins at stage i rather than the first: with about the power a player gets there with. */
+  startAt(i: number) {
+    this.goTo(i);
+    const [level, missiles, weapons] = START_POWER[i];
+    for (const p of this.players) Object.assign(p, { level, peak: level, missiles, owned: WEAPONS.slice(0, weapons) });
+  }
+
   /** Jumps to scroll distance d, skipping the waves before it (dev). */
   skipTo(d: number) {
     this.dist = d;
@@ -493,7 +505,8 @@ export class World {
     const bankTo = Math.max(-1, Math.min(1, dx + c.dragX * 0.5));
     p.bank += (bankTo - p.bank) * 0.2;
 
-    if (c.swap) this.swap(p);
+    if (c.pick) this.pick(p, c.pick);
+    else if (c.swap) this.swap(p);
     if (c.bomb && p.bombs > 0 && this.bombT < 0) this.dropBomb(p);
     if (c.fire) this.fire(p);
     if (p.cooldown > 0) p.cooldown--;
@@ -506,13 +519,21 @@ export class World {
     const i = WEAPONS.indexOf(p.weapon);
     for (let k = 1; k <= WEAPONS.length; k++) {
       const next = WEAPONS[(i + k) % WEAPONS.length];
-      if (!p.owned.includes(next)) continue;
-      p.weapon = next;
-      p.cooldown = 0;
-      sfx.swap();
-      this.popup(p.x, p.y - 22, `${next.toUpperCase()} ${p.level >= MAX_LEVEL ? 'MAX' : p.level}`);
-      return;
+      if (p.owned.includes(next)) return this.pick(p, next);
     }
+  }
+
+  /** Straight to weapon `k`, or a word that it isn't in the arsenal yet. */
+  private pick(p: Player, k: Weapon) {
+    if (p.weapon === k) return;
+    if (!p.owned.includes(k)) {
+      sfx.deflect();
+      return this.popup(p.x, p.y - 22, `NO ${k.toUpperCase()} YET`);
+    }
+    p.weapon = k;
+    p.cooldown = 0;
+    sfx.swap();
+    this.popup(p.x, p.y - 22, `${k.toUpperCase()} ${p.level >= MAX_LEVEL ? 'MAX' : p.level}`);
   }
 
   /** Gives ship p weapon `k`, if it hasn't got it yet. True if it is new. */

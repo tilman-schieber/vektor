@@ -1262,6 +1262,9 @@ export function render(ctx: Ctx, game: Game, frame: number) {
     case 'help':
       renderHelp(ctx, game, frame);
       break;
+    case 'again':
+      renderAgain(ctx, game, frame);
+      break;
     default:
       renderPlay(ctx, game, frame);
   }
@@ -1456,6 +1459,22 @@ function renderScores(ctx: Ctx, game: Game, frame: number) {
   drawBox(ctx, 16, 222, 208, 24);
   if (entering) drawTextCentered(ctx, 'TYPE NAME  THEN ENTER', W / 2, 230);
   else drawTextCentered(ctx, game.global ? `UP ${world ? 'LOCAL' : 'WORLD'} SCORES   ENTER BACK` : 'ENTER BACK', W / 2, 230, blink ? WHITE : LIGHT);
+}
+
+/** After a game over: the stages reached so far, to start again from. */
+function renderAgain(ctx: Ctx, game: Game, frame: number) {
+  backdrop(ctx, game, frame);
+  drawBox(ctx, 36, 72, 168, 132);
+  drawTextCentered(ctx, 'CONTINUE FROM', W / 2, 82, YELLOW);
+  STAGES.forEach((st, i) => {
+    const y = 102 + i * 14, on = i === game.againStage, open = i <= game.reached;
+    if (on) drawText(ctx, '>', 56, y, YELLOW);
+    drawText(ctx, `STAGE ${i + 1}  ${open ? st.name : '- - -'}`, 68, y, on ? YELLOW : open ? WHITE : DARK);
+  });
+  drawTextCentered(ctx, 'THE SCORE STARTS AT 0', W / 2, 190, GREY);
+  drawBox(ctx, 16, 212, 208, 36);
+  drawTextCentered(ctx, 'ENTER OR FIRE  START', W / 2, 220, (frame >> 4) % 2 ? LIGHT : WHITE);
+  drawTextCentered(ctx, 'UP DOWN SWAP  CHOOSE   BOMB  MENU', W / 2, 233, LIGHT);
 }
 
 function renderHelp(ctx: Ctx, game: Game, frame: number) {
