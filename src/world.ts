@@ -142,6 +142,9 @@ export type WorldState = 'play' | 'clear' | 'over';
 /** Hands off the controls. */
 export const NO_CONTROLS: Controls = { dx: 0, dy: 0, dragX: 0, dragY: 0, fire: false, bomb: false, swap: false };
 
+/** Power for a game that begins at each stage: weapon level, missiles, and how many of WEAPONS. */
+const START_POWER: [number, number, number][] = [[1, 0, 1], [2, 2, 2], [3, 3, 3], [4, 3, 3], [4, 4, 3], [4, 4, 3]];
+
 const PLAYER_SPEED = 2;
 const SCROLL = 0.5;
 /** The weapon item swaps colour this often. */
@@ -348,6 +351,13 @@ export class World {
     this.misses = 0;
     this.state = 'play';
     this.stateTimer = 0;
+  }
+
+  /** A game that begins at stage i rather than the first: with about the power a player gets there with. */
+  startAt(i: number) {
+    this.goTo(i);
+    const [level, missiles, weapons] = START_POWER[i];
+    for (const p of this.players) Object.assign(p, { level, peak: level, missiles, owned: WEAPONS.slice(0, weapons) });
   }
 
   /** Jumps to scroll distance d, skipping the waves before it (dev). */

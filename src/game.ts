@@ -23,7 +23,7 @@ export interface Input {
   p2: { held: Set<Action>; pressed: Set<Action> };
 }
 
-export type Phase = 'title' | 'play' | 'clear' | 'ending' | 'over' | 'entry' | 'scores' | 'help';
+export type Phase = 'title' | 'play' | 'clear' | 'ending' | 'over' | 'entry' | 'scores' | 'help' | 'again';
 
 export interface Settings {
   /** Index into MUSIC_NAMES. */
@@ -90,6 +90,12 @@ export class Game {
   entryName: string[] = [];
   entryCursor = 0;
   private entryFresh = false;
+
+  /** The furthest stage reached in this browser, from 0: after a game over you can start at any up to it. */
+  reached = Math.min(STAGES.length - 1, Math.max(0, Number(load('vektor.reached')) | 0));
+  /** The stage chosen on the CONTINUE screen, and whether the scores lead there: a game has just ended. */
+  againStage = 0;
+  private again = false;
 
   helpPage = 0;
   /** Gamepads connected: in a 2-player game that decides who flies with what. */
@@ -170,6 +176,8 @@ export class Game {
         return this.stepScores(pressed);
       case 'help':
         return this.stepHelp(pressed);
+      case 'again':
+        return this.stepAgain(pressed);
     }
   }
 
@@ -234,9 +242,10 @@ export class Game {
 
   // ---------- a run ----------
 
-  startGame() {
+  startGame(stage = 0) {
     const mode = this.mode;
     this.world = new World(makeRng(randomSeed()), mode.lives, mode.shield, this.settings.players);
+    if (stage > 0) this.world.startAt(stage);
     this.entryRank = -1;
     this.paused = false;
     this.phase = 'play';
@@ -295,6 +304,10 @@ export class Game {
     if (this.debug) this.debugKeys(input.typed);
     w.update(this.controls(input));
     this.stepMusic(w);
+    if (w.stageIdx > this.reached) {
+      this.reached = w.stageIdx;
+      if (!this.debug) save('vektor.reached', String(this.reached));
+    }
 
     if (w.state === 'clear') {
       this.phase = 'clear';
@@ -346,12 +359,28 @@ export class Game {
   private gameOver() {
     this.phase = 'over';
     this.timer = 0;
+    this.again = this.reached > 0;
+    this.againStage = this.world!.stageIdx;
     music.stop();
     sfx.over();
     this.prepareEntry();
   }
 
+  /** After a game over: which stage to start again from. The score starts again too. */
+  private stepAgain(pressed: Set<Action>) {
+    const n = this.reached + 1;
+    const next = pressed.has('down') || pressed.has('right') || pressed.has('swap');
+    const d = (next ? 1 : 0) - (pressed.has('up') || pressed.has('left') ? 1 : 0);
+    if (d) {
+      this.againStage = (this.againStage + d + n) % n;
+      sfx.move();
+    }
+    if (pressed.has('back') || pressed.has('quit') || pressed.has('bomb')) this.toTitle();
+    else if (pressed.has('start') || pressed.has('fire')) this.startGame(this.againStage);
+  }
+
   private toTitle() {
+    this.again = false;
     this.phase = 'title';
     this.world = null;
     this.paused = false;
@@ -452,7 +481,12 @@ export class Game {
       this.entryRank = this.globalRank = -1;
       sfx.move();
     }
-    if (pressed.has('start') || pressed.has('back') || pressed.has('scores') || pressed.has('fire')) this.toTitle();
+    if (pressed.has('start') || pressed.has('back') || pressed.has('scores') || pressed.has('fire')) {
+      if (!this.again) return this.toTitle();
+      this.again = false;
+      this.phase = 'again';
+      sfx.select();
+    }
   }
 
   // ---------- debug mode ----------
