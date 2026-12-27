@@ -73,7 +73,6 @@ const WAVES: Wave[] = [
   { at: 2960, run: both(battery(30), battery(120), battery(210)) },
   { at: 3100, run: scramble(5, 60) },
   // The refinery.
-  { at: 3280, run: cargo(140) },
   { at: 3360, run: both(pillbox(40), pillbox(200), battery(120)) },
   { at: 3480, run: heavy(120) },
   { at: 3600, run: both(dive(40, 5), dive(200, 5)) },
