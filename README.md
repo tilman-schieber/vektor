@@ -12,7 +12,7 @@ Easy mode (MODE on the title screen) gives the ship a shield that takes the firs
 
 ## Weapons and items
 
-Carriers drop items when shot down, each a little weapon of its own. There are three main weapons and one power level, up to 5, for whichever you fly. You start with the vulcan; a weapon pickup puts that weapon in your hands (adding it to your arsenal if it's new), and every two raise the level (the panel shows a half pip in between). At level 5 the plasma's lightning reaches about half way up the screen. Pick one of those you have with 1, 2 and 3, or step through them with C (a shoulder button on a gamepad, SWAP on a phone).
+Carriers drop items when shot down, each a little weapon of its own. There are three main weapons and one power level, up to 5, for whichever you fly. You start with the vulcan; a weapon pickup puts that weapon in your hands (adding it to your arsenal if it's new), and every two raise the level, from level 3 on every three. The boxes over the panel, and over the ship when you catch one, show how many it takes and how many you have. At level 5 the plasma's lightning reaches about half way up the screen. Pick one of those you have with 1, 2 and 3, or step through them with C (a shoulder button on a gamepad, SWAP on a phone).
 
 | Item | What it does |
 | --- | --- |
@@ -23,7 +23,7 @@ Carriers drop items when shot down, each a little weapon of its own. There are t
 | Bomb (yellow) | One more bomb, up to 7 |
 | Medal | Hidden in bunkers. Each is worth 500 more than the last, up to 10000; miss one and it is back to 500 |
 
-A bomb clears every bullet on screen, hurts everything in sight and keeps you safe while it burns. Losing a ship costs one weapon level and one missile (you keep your weapons), and you start the next ship with at least 3 bombs. Up to the highest level you had, each weapon pickup is a whole level again, so the next one brings it back.
+A bomb clears every bullet on screen, hurts everything in sight and keeps you safe while it burns. Losing a ship costs one weapon level and one missile (you keep your weapons), and you start the next ship with at least 3 bombs. Part of the lost level drifts out of the wreck as weapon pickups, one or two at random (always one below level 4): catch them with the next ship. The rest has to be earned again.
 
 ## Shields and tricks
 

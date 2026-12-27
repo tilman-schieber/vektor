@@ -13,8 +13,8 @@ import { Rng } from 'arcade-kit/rng';
 export type Weapon = WeaponKind;
 export const MAX_LEVEL = 5;
 export const MAX_MISSILES = 5;
-/** Weapon pickups per new power level. */
-export const PICKUPS_PER_LEVEL = 2;
+/** Weapon pickups for the next power level: two at first, three from level 3 on. */
+export const chargesFor = (level: number) => (level < 3 ? 2 : 3);
 export const MAX_BOMBS = 7;
 /** Extra lives at these scores. */
 export const EXTENDS = [200000, 500000];
@@ -47,10 +47,8 @@ export interface Player {
   owned: Weapon[];
   /** Power level, shared by every weapon. */
   level: number;
-  /** Weapon pickups toward the next level. */
+  /** Weapon pickups toward the next level, of chargesFor(level). */
   charge: number;
-  /** Highest level reached; up to it again, every pickup is a full level. */
-  peak: number;
   missiles: number;
   bombs: number;
   /** -1 banking left .. 1 banking right. */
@@ -120,6 +118,8 @@ export interface Popup {
   y: number;
   text: string;
   t: number;
+  /** Boxes under the text: how many are full, of how many. It stays up longer. */
+  boxes?: [number, number];
 }
 
 export interface Controls {
@@ -286,7 +286,7 @@ export class World {
 
   private freshPlayer(id: number, lives: number): Player {
     return {
-      id, lives, x: W / 2, y: H - 48, alive: true, timer: 0, invuln: 120, weapon: 'vulcan', owned: ['vulcan'], level: 1, charge: 0, peak: 1, missiles: 0,
+      id, lives, x: W / 2, y: H - 48, alive: true, timer: 0, invuln: 120, weapon: 'vulcan', owned: ['vulcan'], level: 1, charge: 0, missiles: 0,
       bombs: START_BOMBS, bank: 0, cooldown: 0, missileCooldown: 0, shield: this.shielded, shieldT: 0,
     };
   }
@@ -357,7 +357,7 @@ export class World {
   startAt(i: number) {
     this.goTo(i);
     const [level, missiles, weapons] = START_POWER[i];
-    for (const p of this.players) Object.assign(p, { level, peak: level, missiles, owned: WEAPONS.slice(0, weapons) });
+    for (const p of this.players) Object.assign(p, { level, missiles, owned: WEAPONS.slice(0, weapons) });
   }
 
   /** Jumps to scroll distance d, skipping the waves before it (dev). */
@@ -712,8 +712,19 @@ export class World {
     this.debris(p.x, p.y, 24, '#f8d838');
     this.shake = 20;
     sfx.die();
-    // A lost ship costs one level, weapon and missiles alike; the next weapon pickup brings it back.
-    p.level = Math.max(1, p.level - 1);
+    // A lost ship costs one level, weapon and missiles alike. Some of the weapon's charges drift out
+    // of the wreck for the next ship to catch, but never as many as the level took.
+    if (p.level > 1) {
+      p.level--;
+      const need = chargesFor(p.level);
+      p.charge = Math.min(p.charge, need - 1);
+      const n = p.lives > 0 ? 1 + Math.floor(this.rng() * (need - 1)) : 0;
+      for (let k = 0; k < n; k++) {
+        this.dropItem(p.weapon, p.x, Math.min(p.y, H - 40));
+        // Two fly apart.
+        if (n > 1) this.items[this.items.length - 1].vx = k ? 0.7 : -0.7;
+      }
+    }
     p.missiles = Math.max(0, p.missiles - 1);
     p.bombs = Math.max(p.bombs, START_BOMBS);
     this.bullets = [];
@@ -896,20 +907,21 @@ export class World {
     const lv = (n: number, max: number) => (n >= max ? 'MAX' : String(n));
     if ((WEAPONS as ItemKind[]).includes(it.kind)) {
       // Every weapon is put in your hands and powers up; one you haven't got joins the arsenal. A
-      // new level takes PICKUPS_PER_LEVEL of them, but levels lost with a ship come back one each.
+      // new level takes chargesFor(level) of them.
       const k = it.kind as WeaponKind;
       const fresh = this.arm(p, k);
       const switched = p.weapon !== k;
       if (switched) (p.weapon = k), (p.cooldown = 0);
+      const name = fresh ? `NEW ${k.toUpperCase()}` : k.toUpperCase();
+      const need = chargesFor(p.level);
       if (p.level >= MAX_LEVEL) {
         if (!switched) return bonus('5000');
-      } else if (p.level < p.peak) p.level++;
-      else if (++p.charge >= PICKUPS_PER_LEVEL) {
+        said(`${name} MAX`);
+      } else if (++p.charge >= need) {
         p.level++;
         p.charge = 0;
-        p.peak = p.level;
-      }
-      said(fresh ? `NEW ${k.toUpperCase()}` : `${k.toUpperCase()} ${lv(p.level, MAX_LEVEL)}${p.charge ? '+' : ''}`);
+        this.popup(p.x, p.y - 22, `${k.toUpperCase()} LEVEL ${lv(p.level, MAX_LEVEL)}!`, [need, need]);
+      } else this.popup(p.x, p.y - 22, name, [p.charge, need]);
     } else if (it.kind === 'missile') {
       if (p.missiles < MAX_MISSILES) p.missiles++;
       else return bonus('5000');
@@ -955,8 +967,8 @@ export class World {
     }
   }
 
-  popup(x: number, y: number, text: string) {
-    if (text) this.popups.push({ x, y, text, t: 0 });
+  popup(x: number, y: number, text: string, boxes?: [number, number]) {
+    if (text) this.popups.push({ x, y, text, t: 0, boxes });
   }
 
   private updateFx() {
@@ -979,9 +991,9 @@ export class World {
     this.wrecks = this.wrecks.filter((wr) => wr.y < H + 20);
     for (const pu of this.popups) {
       pu.t++;
-      pu.y -= 0.4;
+      pu.y -= pu.boxes ? 0.2 : 0.4;
     }
-    this.popups = this.popups.filter((pu) => pu.t < 50);
+    this.popups = this.popups.filter((pu) => pu.t < (pu.boxes ? 100 : 50));
   }
 
   // ---------- collisions ----------

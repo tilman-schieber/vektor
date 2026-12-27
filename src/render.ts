@@ -1,5 +1,5 @@
 import { Game, MENU, MUSIC_NAMES, NAME_LEN, CARD_FRAMES, TALLY_AT } from './game';
-import { World, Player, Shot, Blast, Item, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES } from './world';
+import { World, Player, Shot, Blast, Item, Popup, chargesFor, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES } from './world';
 import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW } from './enemies';
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, shieldGap } from './mid';
@@ -389,6 +389,22 @@ function drawBullets(ctx: Ctx, w: World, frame: number) {
     disc(ctx, b.x, b.y, b.r + 1, '#000');
     disc(ctx, b.x, b.y, b.r, b.big ? (blink ? '#f878f8' : '#d800cc') : blink ? '#f83800' : '#f8a000');
     disc(ctx, b.x, b.y, b.r - 1.5, WHITE);
+  }
+}
+
+/** Under a pickup's words: a box for each one the next level takes, the ones caught full, the newest blinking. */
+function drawCharges(ctx: Ctx, pu: Popup, frame: number) {
+  const [n, of] = pu.boxes!, size = 8, step = size + 3;
+  const x0 = Math.round(Math.max(4, Math.min(W - 4 - of * step, pu.x - (of * step - 3) / 2))), y = Math.round(pu.y) + 10;
+  for (let k = 0; k < of; k++) {
+    const x = x0 + k * step;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - 1, y - 1, size + 2, size + 2);
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(x, y, size, size);
+    const full = k < n && !(k === n - 1 && n < of && pu.t < 40 && (frame >> 2) % 2);
+    ctx.fillStyle = full ? GOLD : '#282830';
+    ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
   }
 }
 
@@ -984,6 +1000,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   drawBullets(ctx, w, frame);
   if (w.boss) drawBossBeam(ctx, w.boss, frame);
   if (w.terrain.ground.ash) drawAsh(ctx, frame);
+  for (const pu of w.popups) if (pu.boxes) drawCharges(ctx, pu, frame);
   for (const pu of w.popups) drawTextShadow(ctx, pu.text, Math.round(pu.x - textWidth(pu.text) / 2), Math.round(pu.y), pu.t % 4 < 2 ? WHITE : GOLD);
 
   // The bomb: a white flash, then a shock ring rolling out.
@@ -1018,7 +1035,8 @@ function drawHud(ctx: Ctx, game: Game, w: World, frame: number) {
     w.players.forEach((p, i) => {
       const x0 = i ? W - 82 : 3;
       drawStatus(ctx, w, p, x0, frame);
-      const y = H - 26;
+      // Clear of the panel, its tab and easy mode's shield bar.
+      const y = H - 35;
       drawMiniShip(ctx, x0, y + 1, i ? BLUE : RED);
       drawText(ctx, String(Math.max(0, p.lives)), x0 + 7, y + 1, WHITE);
       for (let k = 0; k < p.bombs; k++) drawBombIcon(ctx, x0 + 16 + k * 7, y);
@@ -1121,10 +1139,22 @@ function drawStatus(ctx: Ctx, w: World, p: Player, x0: number, frame: number) {
     }
   };
   pips(x0 + 14, p.level, MAX_LEVEL, color, 5);
-  // Halfway to the next level: the next pip half lit.
-  if (p.charge && p.level < MAX_LEVEL) {
-    ctx.fillStyle = color;
-    ctx.fillRect(x0 + 14 + p.level * 6, y + 4, 5, 2);
+  // On top, a tab with a box for every pickup the next level takes: those caught are gold.
+  if (p.level < MAX_LEVEL) {
+    const need = chargesFor(p.level), wd = Math.floor((29 - (need - 1) * 2) / need);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x0 - 1, y - 8, 46, 8);
+    // An arrow: up a level.
+    ctx.fillStyle = GOLD;
+    for (let k = 0; k < 4; k++) ctx.fillRect(x0 + 5 - k, y - 7 + k, 1 + k * 2, 1);
+    ctx.fillRect(x0 + 4, y - 3, 3, 2);
+    for (let k = 0; k < need; k++) {
+      const x = x0 + 14 + k * (wd + 2);
+      ctx.fillStyle = k < p.charge ? '#fce8a0' : '#808088';
+      ctx.fillRect(x, y - 7, wd, 6);
+      ctx.fillStyle = k < p.charge ? GOLD : '#202028';
+      ctx.fillRect(x + 1, y - 6, wd - 2, 4);
+    }
   }
   ctx.fillStyle = '#58d854';
   ctx.fillRect(x0 + 45, y, 7, 8);
@@ -1133,11 +1163,12 @@ function drawStatus(ctx: Ctx, w: World, p: Player, x0: number, frame: number) {
   if (!w.shielded) return;
   // Easy mode: the shield's charge in a thin bar over the panel.
   ctx.fillStyle = '#000';
-  ctx.fillRect(x0 - 1, y - 5, 81, 4);
+  const sy = p.level < MAX_LEVEL ? y - 12 : y - 5;
+  ctx.fillRect(x0 - 1, sy, 81, 4);
   ctx.fillStyle = '#383838';
-  ctx.fillRect(x0, y - 4, 79, 2);
+  ctx.fillRect(x0, sy + 1, 79, 2);
   ctx.fillStyle = p.shield ? '#3cbcfc' : '#2058a0';
-  ctx.fillRect(x0, y - 4, Math.round(79 * (p.shield ? 1 : 1 - p.shieldT / SHIELD_REGEN)), 2);
+  ctx.fillRect(x0, sy + 1, Math.round(79 * (p.shield ? 1 : 1 - p.shieldT / SHIELD_REGEN)), 2);
 }
 
 const MINI = ['..#..', '..#..', '.###.', '#####', '#.#.#', '..#..'];

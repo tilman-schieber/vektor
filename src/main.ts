@@ -268,7 +268,7 @@ if (import.meta.env.DEV) {
     power: (level: number, weapon?: 'vulcan' | 'laser', missiles = 0) => {
       const p = game.world?.player;
       if (!p) return;
-      p.level = p.peak = level;
+      p.level = level;
       if (weapon) p.weapon = weapon;
       p.missiles = missiles;
     },
