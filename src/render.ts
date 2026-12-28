@@ -2,7 +2,7 @@ import { Game, MENU, MUSIC_NAMES, NAME_LEN, CARD_FRAMES, TALLY_AT } from './game
 import { World, PLASMA_REACH, Player, Shot, Blast, Item, Popup, chargesFor, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES, MORTAR_FUSE, MORTAR_R } from './world';
 import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW, SEAMINE_FUSE, SEAMINE_BLINK, CRYO_CYCLE, CRYO_AIM, CRYO_FIRE, CRYO_STOP, mending } from './enemies';
 import { aimAt } from './bullets';
-import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, shieldGap } from './mid';
+import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, SHIELD_BACK, shieldGap, shieldOff } from './mid';
 import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES } from './boss';
 import { Aura } from './aura';
 import { TRICKS, SPARK_LIFE } from './tricks';
@@ -421,24 +421,24 @@ function drawBullets(ctx: Ctx, w: World, frame: number) {
 function drawReach(ctx: Ctx, w: World, p: Player, frame: number) {
   if (!p.alive || p.timer > 0 || p.weapon !== 'plasma' || w.state !== 'play') return;
   const lock = w.plasmaLock(p), r = PLASMA_REACH[p.level - 1], x = p.x, y = p.y - 12;
-  // Dots along the arc, evenly spaced, each with a dark rim so it reads on ice and lava alike.
-  const n = 25;
+  // Dots along the arc, evenly spaced, each with a shadow so it reads on ice and lava alike.
+  const n = 21;
   for (let k = 0; k < n; k++) {
-    const a = (k / (n - 1) - 0.5) * 1.9;
+    const a = (k / (n - 1) - 0.5) * 1.7;
     const dx = Math.round(x + Math.sin(a) * r), dy = Math.round(y - Math.cos(a) * r);
-    ctx.fillStyle = `rgba(40,0,80,${lock ? 0.75 : 0.45})`;
-    ctx.fillRect(dx - 1, dy - 1, 4, 4);
-    ctx.fillStyle = `rgba(232,190,255,${lock ? 1 : 0.75})`;
+    ctx.fillStyle = `rgba(40,0,80,${lock ? 0.55 : 0.4})`;
+    ctx.fillRect(dx, dy + 1, 3, 2);
+    ctx.fillStyle = `rgba(232,190,255,${lock ? 0.85 : 0.65})`;
     ctx.fillRect(dx, dy, 2, 2);
   }
   if (!lock) return;
   const s = 9 + ((frame >> 3) % 2), lx = Math.round(lock.x), ly = Math.round(lock.y);
-  for (const [color, o] of [['rgba(0,0,0,0.6)', 1], [lock.dull ? '#a8a8a8' : '#e8c0fc', 0]] as const) {
+  for (const [color, o] of [['rgba(0,0,0,0.5)', 1], [lock.dull ? 'rgba(168,168,168,0.6)' : 'rgba(232,192,252,0.8)', 0]] as const) {
     ctx.fillStyle = color;
     for (const sx of [-1, 1])
       for (const sy of [-1, 1]) {
-        ctx.fillRect(lx + sx * s - (sx > 0 ? 3 : 0) + o, ly + sy * s + o, 4, 1);
-        ctx.fillRect(lx + sx * s + o, ly + sy * s - (sy > 0 ? 3 : 0) + o, 1, 4);
+        ctx.fillRect(lx + sx * s - (sx > 0 ? 2 : 0) + o, ly + sy * s + o, 3, 1);
+        ctx.fillRect(lx + sx * s + o, ly + sy * s - (sy > 0 ? 2 : 0) + o, 1, 3);
       }
   }
 }
@@ -872,7 +872,16 @@ function drawAsh(ctx: Ctx, frame: number) {
 /** Two blurred blades spinning over a helicopter's hub. */
 /** The frigate's shield: a flickering arc all round it but for the turning gap. */
 function drawFrigateShield(ctx: Ctx, e: Enemy, frame: number) {
-  const g = shieldGap(e);
+  const g = shieldGap(e), off = shieldOff(e);
+  if (off > SHIELD_BACK || (off && frame % 8 < 5)) {
+    // Knocked out: a few sparks where it was.
+    for (let k = 0; k < 5; k++) {
+      const h = hash(k * 41 + (frame >> 2)), a = (h % 628) / 100;
+      ctx.fillStyle = k % 2 ? '#78f8f8' : WHITE;
+      ctx.fillRect(Math.round(e.x + Math.cos(a) * SHIELD_R), Math.round(e.y + Math.sin(a) * SHIELD_R), 2, 1);
+    }
+    return;
+  }
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   // Canvas angles run from +x; ours from straight down (+y).

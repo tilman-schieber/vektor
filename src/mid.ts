@@ -369,6 +369,12 @@ export const SHIELD_GAP = 0.85;
 /** Where the gap in the frigate's shield points now: 0 is straight down. */
 export const shieldGap = (e: Enemy) => e.p[0] ?? 0;
 
+/** A bomb knocks the frigate's shield out for this many frames; it flickers back over the last SHIELD_BACK. */
+export const SHIELD_OFF = 60 * 3;
+export const SHIELD_BACK = 50;
+/** Frames until the frigate's shield is back, 0 while it is up. */
+export const shieldOff = (e: Enemy) => e.p[1] ?? 0;
+
 const angleDiff = (a: number, b: number) => Math.abs(((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
 
 const frigate: EnemyDef = {
@@ -393,9 +399,14 @@ const frigate: EnemyDef = {
     const angry = e.hp < (e.maxHp ?? e.hp) / 2;
     const dir = angry && Math.floor(e.t / 300) % 2 ? -1 : 1;
     e.p[0] = (e.p[0] ?? 0) + dir * (angry ? 0.02 : 0.012);
+    if (w.bombT >= 0 && w.bombT < 3 && e.y > 0) {
+      if (!shieldOff(e)) w.popup(e.x, e.y + 48, 'SHIELD OFF');
+      e.p[1] = SHIELD_OFF;
+      sfx.shieldDown();
+    } else if (shieldOff(e) && --e.p[1] === 0) sfx.shieldUp();
     if (e.y < 10) return;
-    // It fires out through the gap, so facing the gap cuts both ways.
-    if (e.t % 7 === 0 && canFire(w, e.x, e.y)) shoot(w, e.x + Math.sin(e.p[0]) * SHIELD_R, e.y + Math.cos(e.p[0]) * SHIELD_R, e.p[0], 2.0);
+    // It fires out through the gap, so facing the gap cuts both ways. With the shield out, so is that gun.
+    if (!shieldOff(e) && e.t % 7 === 0 && canFire(w, e.x, e.y)) shoot(w, e.x + Math.sin(e.p[0]) * SHIELD_R, e.y + Math.cos(e.p[0]) * SHIELD_R, e.p[0], 2.0);
     if (e.t % 80 === 40) for (const dx of [-9.5, 9.5]) frost(w, e.x + dx, e.y + 34, aimAt(w, e.x + dx, e.y + 34), 1.6, 0.4);
     // Ball lightning and torpedoes in turn.
     if (e.t % 520 === 200) fireSparks(w, e.x, e.y + 40);
@@ -403,6 +414,7 @@ const frigate: EnemyDef = {
     if (e.t % 180 === 120) ring(w, e.x, e.y, 14 + w.loop * 2, 1.2, e.t / 30);
   },
   blocks(e, x, y) {
+    if (shieldOff(e)) return false;
     const d = Math.hypot(x - e.x, y - e.y);
     if (d > SHIELD_R + 3 || d < SHIELD_R - 10) return false;
     return angleDiff(Math.atan2(x - e.x, y - e.y), shieldGap(e)) > SHIELD_GAP;
