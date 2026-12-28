@@ -221,14 +221,14 @@
           return d;
         });
       }
-      for (const m of b.marks) {
-        const left = M.boss.MORTAR_FUSE - m.t;
-        out.push((x, y, t) => {
-          const d = Math.hypot(x - m.x, y - m.y);
-          if (d < M.boss.MORTAR_R + 3 && Math.abs(t - left) <= 2) return 1000;
-          return d < M.boss.MORTAR_R + 10 && t <= left ? 15 : 0;
-        });
-      }
+    }
+    for (const m of w.marks) {
+      const left = M.MORTAR_FUSE - m.t;
+      out.push((x, y, t) => {
+        const d = Math.hypot(x - m.x, y - m.y);
+        if (d < M.MORTAR_R + 3 && Math.abs(t - left) <= 2) return 1000;
+        return d < M.MORTAR_R + 10 && t <= left ? 15 : 0;
+      });
     }
     // A sandworm's mound: it bursts out of it soon. A player keeps off it.
     for (const e of w.enemies) {
@@ -421,7 +421,7 @@
     const b = w.boss;
     if (b?.mega > 0) return { type: 'hazard', kind: 'mega', src: 'boss' };
     if (b?.beam) return { type: 'hazard', kind: 'beam', src: 'boss' };
-    if (b?.marks.some((m) => m.t >= M.boss.MORTAR_FUSE - 1)) return { type: 'hazard', kind: 'mortar', src: 'boss' };
+    if (run.marks?.some((m) => m.t >= M.MORTAR_FUSE - 1)) return { type: 'hazard', kind: 'mortar', src: b ? 'boss' : 'rocketTruck' };
     if (enemies.some((e) => e.def.name === 'satellite' && e.link)) return { type: 'hazard', kind: 'fence', src: 'satellite' };
     return { type: 'unknown', kind: 'unknown', src: 'unknown' };
   }
@@ -518,6 +518,7 @@
     const befores = ps.map((q) => ({ alive: q.alive, shield: q.shield, bombs: q.bombs, level: q.level, missiles: q.missiles }));
     const before = { ...befores[0], stageIdx: w.stageIdx, loop: w.loop, medals: w.medals };
     const bullets = w.bullets, enemies = w.enemies, items = w.items;
+    run.marks = w.marks;
     const phase = w.boss ? w.boss.phase : -1, place = where(w, st);
 
     game.step(input);

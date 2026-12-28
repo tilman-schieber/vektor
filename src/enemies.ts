@@ -2,6 +2,7 @@
 import type { World } from './world';
 import { aimed, aimAt, fan, ring, needles } from './bullets';
 import type { Aura } from './aura';
+import { sfx } from './audio';
 import { W, H } from './draw';
 
 export type WeaponKind = 'vulcan' | 'laser' | 'plasma';
@@ -43,6 +44,16 @@ export interface Enemy {
   trail?: number[];
   /** A coloured shield round it. */
   aura?: Aura;
+  /** Health left in each of its guns (see EnemyDef.guns). */
+  guns?: number[];
+  /** The flight it came in with, and whether it leads it. */
+  squad?: Squad;
+  lead?: boolean;
+}
+
+/** A flight of fighters. Shoot down its leader and the rest scatter without firing. */
+export interface Squad {
+  broken: boolean;
 }
 
 export interface EnemyDef {
@@ -69,6 +80,8 @@ export interface EnemyDef {
   only?: WeaponKind;
   /** This weapon bites deeper into it, the others less. */
   weak?: WeaponKind;
+  /** Guns that can be shot off one by one: where they sit, from its centre. */
+  guns?: [number, number][];
   /** Takes hits in its own way instead of losing health. */
   onHit?(e: Enemy, w: World, by: HitBy): void;
 }
@@ -91,6 +104,12 @@ const fighter: EnemyDef = {
   ground: false,
   update(e, w) {
     const [path, row] = e.p;
+    if (e.squad?.broken) {
+      // Its leader is down: it breaks away to the nearer side and holds its fire.
+      e.vx += (e.x < W / 2 ? -1 : 1) * 0.1;
+      e.vy += (1.2 - e.vy) * 0.04;
+      return;
+    }
     if (path === 0) {
       if (e.t === 0) e.vy = 2.4;
       if (e.y > 70 && e.y < 200) e.vx += Math.sign(w.target(e.x, e.y).x - e.x) * 0.05;
@@ -125,9 +144,15 @@ const fighter: EnemyDef = {
     }
     if (e.t === 36 + (e.p[2] ?? 0)) aimed(w, e.x, e.y, 1 + loopShots(w) * 2, 0.25, 2.2);
   },
+  onDeath(e) {
+    if (e.lead && e.squad) e.squad.broken = true;
+  },
 };
 
-/** Heavy gunship: flies in to row p[0], hovers firing spreads, then lumbers off the bottom. */
+/**
+ * Heavy gunship: flies in to row p[0], hovers firing spreads, then lumbers off the bottom. Its two
+ * guns can be shot off: with one gone it fires less, with both gone it turns tail.
+ */
 const gunship: EnemyDef = {
   name: 'gunship',
   sprite: 'enemies/gunship',
@@ -136,18 +161,22 @@ const gunship: EnemyDef = {
   r: 20,
   ground: false,
   big: true,
+  guns: [[-12, 10], [12, 10]],
   update(e, w) {
     const row = e.p[0] ?? 70;
+    const live = e.guns!.filter((hp) => hp > 0).length;
+    if (!live && e.t < 400) e.t = 400;
     if (e.t < 400) e.vy = Math.max(0, (row - e.y) * 0.04);
     else e.vy = Math.min(0.9, e.vy + 0.01);
     e.vx = Math.sin(e.t / 60) * 0.5;
-    if (e.y < 10 || e.t > 520) return;
+    if (live < 2 && e.t % 8 === 0) e.guns!.forEach((hp, i) => hp <= 0 && w.particles.push({ x: e.x + (i ? 12 : -12), y: e.y + 8, vx: 0, vy: -0.8, life: 18, color: '#585858' }));
+    if (e.y < 10 || e.t > 520 || !live) return;
     // An aimed spread with gaps wide enough to slip through, then one gun at a time lobs a pair
     // of big slow bullets.
-    if (e.t % 100 === 30) aimed(w, e.x, e.y + 14, 3 + loopShots(w) * 2, 0.3, 1.8);
+    if (e.t % 100 === 30) aimed(w, e.x, e.y + 14, (live > 1 ? 3 : 1) + loopShots(w) * 2, 0.3, 1.8);
     if (e.t % 100 === 80) {
       const side = (e.t / 100) % 2 < 1 ? -1 : 1;
-      fan(w, e.x + side * 12, e.y + 10, 0, 2, 0.5, 1.4, true);
+      if (e.guns![side < 0 ? 0 : 1] > 0) fan(w, e.x + side * 12, e.y + 10, 0, 2, 0.5, 1.4, true);
     }
   },
 };
@@ -323,7 +352,9 @@ const drone: EnemyDef = {
 
 /**
  * Helicopter: drops in to row p[0], then strafes across the screen in direction p[1],
- * firing single aimed shots as it goes.
+ * firing single aimed shots as it goes. Stay right under it for long and it jinks aside; p[2] counts
+ * the frames it has been in your sights, p[3] those left of the jink (its sign the way), p[4] those
+ * until it may do it again.
  */
 const heli: EnemyDef = {
   name: 'heli',
@@ -342,6 +373,20 @@ const heli: EnemyDef = {
       e.vy = Math.sin(e.t / 20) * 0.3;
       e.vx = Math.min(1.3, (e.t - 60) * 0.03) * dir;
       if (e.t % 26 === 0) aimed(w, e.x, e.y + 10, 1 + loopShots(w), 0.2, 2.4);
+    }
+    const p = w.target(e.x, e.y);
+    const sighted = e.t > 40 && p.alive && p.y > e.y && Math.abs(p.x - e.x) < 12;
+    e.p[2] = sighted ? (e.p[2] ?? 0) + 1 : 0;
+    e.p[4] = Math.max(0, (e.p[4] ?? 0) - 1);
+    if (e.p[2] > 14 && !e.p[4]) {
+      // Away from the ship, but not off the screen.
+      const away = e.x < 50 ? 1 : e.x > W - 50 ? -1 : e.x < p.x ? -1 : 1;
+      e.p[3] = away * 16;
+      e.p[4] = 110;
+    }
+    if (e.p[3]) {
+      e.vx = Math.sign(e.p[3]) * 2.6;
+      e.p[3] -= Math.sign(e.p[3]);
     }
   },
 };
@@ -718,7 +763,211 @@ const hangar: EnemyDef = {
   },
 };
 
+// ---------- specialists: each stage has two of its own ----------
+
+/** Frames a sea mine floats before it bursts; for the last of them it blinks. */
+export const SEAMINE_FUSE = 130;
+export const SEAMINE_BLINK = 45;
+
+/** Sea mine: dropped by a speedboat. Shot in time it is harmless; left alone it bursts into a ring. */
+const seaMine: EnemyDef = {
+  name: 'seaMine',
+  sprite: 'enemies/mine',
+  hp: 2,
+  score: 200,
+  r: 7,
+  ground: true,
+  sinks: true,
+  update(e, w) {
+    e.vx = 0;
+    e.vy = w.scroll;
+    if (e.t < SEAMINE_FUSE) return;
+    e.dead = true;
+    w.blast(e.x, e.y, false, true);
+    ring(w, e.x, e.y, 8 + loopShots(w) * 2, 1.2, e.x);
+  },
+};
+
+/** Speedboat: tacks from side to side down the water, dropping mines astern. p[0] is the way it heads first. */
+const speedboat: EnemyDef = {
+  name: 'speedboat',
+  sprite: 'enemies/speedboat',
+  hp: 7,
+  score: 500,
+  r: 9,
+  ground: true,
+  sinks: true,
+  update(e, w) {
+    const wet = (dx: number) => e.x + dx > 8 && e.x + dx < W - 8 && w.terrain.levelAt(e.x + dx, e.y + 8, w.dist) === 0;
+    let dir = e.p[0] || 1;
+    // About every second, or at the shore, it goes about.
+    if (e.t % 64 === 63 || !wet(dir * 14)) dir = wet(-dir * 14) ? -dir : 0;
+    if (dir) e.p[0] = dir;
+    e.vx += (dir * 1.5 - e.vx) * 0.12;
+    e.vy = w.scroll + 0.35;
+    if (e.y > 10 && e.y < H - 90 && e.t % 75 === 50) w.spawn(seaMine, e.x, e.y - 12).seen = true;
+    if (e.y > 16 && e.t % 100 === 90) aimed(w, e.x, e.y, 1 + loopShots(w), 0.2, 1.9);
+  },
+};
+
+/** Frames a rocket truck takes from one salvo to the next. */
+const TRUCK_CYCLE = 190;
+
+/** Rocket truck: rolls along at (p[0], p[1]) and stops to fire salvos that come down on markers round the ship. */
+const rocketTruck: EnemyDef = {
+  name: 'rocketTruck',
+  sprite: 'enemies/rocket_truck',
+  hp: 14,
+  score: 900,
+  r: 12,
+  ground: true,
+  update(e, w) {
+    const k = e.t % TRUCK_CYCLE;
+    const still = k > 60 && k < 130;
+    e.vx = still ? 0 : (e.p[0] ?? 0);
+    e.vy = w.scroll + (still ? 0 : (e.p[1] ?? 0.2));
+    if (e.y < 14 || e.y > H - 80 || !w.anyAlive || (k !== 80 && k !== 94 && k !== 108)) return;
+    // The first where the ship is, the next two either side of where it has got to.
+    const p = w.target(e.x, e.y);
+    const off = k === 80 ? 0 : k === 94 ? -30 : 30;
+    w.mark(Math.max(14, Math.min(W - 14, p.x + off)), Math.max(40, Math.min(H - 16, p.y + (w.rng() - 0.5) * 24)));
+    for (let i = 0; i < 6; i++) w.particles.push({ x: e.x + (w.rng() - 0.5) * 8, y: e.y - 6, vx: (w.rng() - 0.5) * 0.8, vy: -3 + w.rng() * 2, life: 16, color: i % 2 ? '#f8d838' : '#d8d8d8' });
+    sfx.mortar();
+  },
+};
+
+/** The shield tank's plate: how far ahead of its middle it starts and ends, and half its width. */
+const PLATE: [number, number, number] = [7, 18, 12];
+
+/**
+ * Shield tank: a plate across its front stops everything. It turns to keep the plate toward you, but
+ * slowly: draw it to one side, then slip across and hit it in the flank.
+ */
+const shieldTank: EnemyDef = {
+  name: 'shieldTank',
+  sprite: 'enemies/shield_tank',
+  hp: 12,
+  score: 1200,
+  r: 10,
+  ground: true,
+  blocks(e, x, y) {
+    const dx = x - e.x, dy = y - e.y, sin = Math.sin(e.aim), cos = Math.cos(e.aim);
+    const ahead = dx * sin + dy * cos;
+    return ahead > PLATE[0] && ahead < PLATE[1] && Math.abs(dx * cos - dy * sin) < PLATE[2];
+  },
+  update(e, w) {
+    e.vx = e.p[0] ?? 0;
+    e.vy = w.scroll + (e.p[1] ?? 0.15);
+    const p = w.target(e.x, e.y);
+    // It overdoes it: a ship off to one side draws the plate well round.
+    turn(e, Math.max(-1.1, Math.min(1.1, Math.atan2((p.x - e.x) * 2.5, Math.max(20, p.y - e.y)))), 0.007);
+    if (e.y > 20 && e.t % 130 === 80 && Math.hypot(p.x - e.x, p.y - e.y) > 80) for (const side of [-1, 1]) fan(w, e.x + Math.cos(e.aim) * 9 * side + Math.sin(e.aim) * 14, e.y - Math.sin(e.aim) * 9 * side + Math.cos(e.aim) * 14, e.aim, 1 + loopShots(w), 0.2, 1.7);
+  },
+};
+
+/** Sand skimmer: races along the edge of the screen just ahead of the ship and fires in from the side. p[0]: -1 left, 1 right. */
+const skimmer: EnemyDef = {
+  name: 'skimmer',
+  sprite: 'enemies/skimmer',
+  hp: 5,
+  score: 600,
+  r: 9,
+  ground: false,
+  update(e, w) {
+    const side = e.p[0] || 1;
+    if (e.t > 260) {
+      // Had enough: off ahead.
+      e.vy = Math.max(-3.4, e.vy - 0.12);
+      e.vx = -side * 0.3;
+      return;
+    }
+    const p = w.target(e.x, e.y);
+    const row = Math.max(60, Math.min(H - 90, p.y - 52)) + (e.p[1] ?? 0);
+    e.vy = Math.max(-1.7, Math.min(2.6, (row - e.y) * 0.06));
+    e.vx = ((side < 0 ? 18 : W - 18) + Math.sin(e.t / 12) * 4 - e.x) * 0.1;
+    if (e.t % 3 === 0) w.particles.push({ x: e.x + (w.rng() - 0.5) * 8, y: e.y - 10, vx: 0, vy: -0.6, life: 16, color: '#d8b880' });
+    if (e.t > 60 && e.t % 58 === 0) aimed(w, e.x, e.y, 2 + loopShots(w), 0.22, 1.9);
+  },
+};
+
+/** A cold gun's cycle: the beam's line shows from AIM, stands still from LOCK, and it burns from FIRE to STOP. */
+export const CRYO_CYCLE = 250;
+export const CRYO_AIM = 60;
+const CRYO_LOCK = 105;
+export const CRYO_FIRE = 125;
+export const CRYO_STOP = 195;
+const CRYO_HALF = 7;
+
+/** Cold gun: its beam does no harm but chills the ship, which then flies slower, just as the shots come. */
+const cryo: EnemyDef = {
+  name: 'cryo',
+  sprite: 'enemies/cryo',
+  hp: 20,
+  score: 1300,
+  r: 13,
+  ground: true,
+  update(e, w) {
+    e.vx = 0;
+    e.vy = w.scroll;
+    const k = e.t % CRYO_CYCLE;
+    if (k < CRYO_LOCK) turn(e, aimAt(w, e.x, e.y), 0.05);
+    if (e.y < 16) return;
+    if (k === CRYO_FIRE) sfx.shieldUp();
+    if (k >= CRYO_FIRE && k < CRYO_STOP) {
+      turn(e, aimAt(w, e.x, e.y), 0.005);
+      const sin = Math.sin(e.aim), cos = Math.cos(e.aim);
+      for (const p of w.players) {
+        const dx = p.x - e.x, dy = p.y - e.y;
+        if (dx * sin + dy * cos > 0 && Math.abs(dx * cos - dy * sin) < CRYO_HALF) w.chill(p);
+      }
+    }
+    if (k === CRYO_FIRE + 40 || k === CRYO_STOP + 10) aimed(w, e.x, e.y, 3 + loopShots(w), 0.3, 1.6);
+  },
+};
+
+/** What a repair drone looks after: the bigger enemies. And how much it mends a frame. */
+const MENDED = ['gunship', 'bomber', 'tank', 'bunker', 'artillery', 'destroyer', 'heli', 'cryo', 'shieldTank', 'rocketTruck'];
+const MEND = 0.14;
+
+/** Repair drone: hangs over the most battered enemy near it (its link) and mends it. Harmless, but shoot it first. */
+const repair: EnemyDef = {
+  name: 'repair',
+  sprite: 'enemies/repair',
+  hp: 7,
+  score: 800,
+  r: 8,
+  ground: false,
+  update(e, w) {
+    const hurt = (o: Enemy) => 1 - o.hp / (o.maxHp || 1);
+    if (!e.link || e.link.dead || e.t % 40 === 0) {
+      let best: Enemy | undefined, rank = -1;
+      for (const o of w.enemies) {
+        if (o.dead || !MENDED.includes(o.def.name) || o.y < 0 || o.y > H * 0.6) continue;
+        const r = hurt(o) * 2 + (o === e.link ? 0.3 : 0) + (o.def.big ? 0.2 : 0);
+        if (r > rank) (rank = r), (best = o);
+      }
+      e.link = best;
+    }
+    const o = e.link;
+    if (e.t > 700 || (!o && e.t > 90)) {
+      e.link = undefined;
+      e.vy = Math.max(-2, e.vy - 0.05);
+      e.vx *= 0.95;
+      return;
+    }
+    // Beside its patient, on the side away from the edge, where it can be reached.
+    const tx = o ? o.x + (o.x < W / 2 ? 1 : -1) * (o.def.r + 14) : W / 2, ty = o ? o.y - 4 : 50;
+    e.vx += (Math.max(-1.6, Math.min(1.6, (tx - e.x) * 0.06)) - e.vx) * 0.15;
+    e.vy += (Math.max(-1.6, Math.min(1.8, (ty - e.y) * 0.06)) - e.vy) * 0.15;
+    if (o && mending(e)) o.hp = Math.min(o.maxHp!, o.hp + MEND * w.toughness);
+  },
+};
+
+/** A repair drone is close enough to its patient to mend it, and there is something to mend. */
+export const mending = (e: Enemy) => !!e.link && !e.link.dead && e.link.hp < e.link.maxHp! && Math.hypot(e.link.x - e.x, e.link.y - e.y) < e.link.def.r + 34;
+
 export const ENEMIES = {
+  speedboat, seaMine, rocketTruck, shieldTank, skimmer, cryo, repair,
   fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup, trainEngine, trainCar, lavaboat, magmaTurret, silo, rocket, part, groundPart,
   asteroidBig, asteroidMid, asteroidSmall, satellite, mine, stealth, gravity, raider, hangar,
 };

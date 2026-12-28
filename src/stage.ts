@@ -3,7 +3,7 @@
 import type { World } from './world';
 import type { Ground } from './terrain';
 import type { BossDef } from './boss';
-import { ENEMIES, ItemKind, WeaponKind } from './enemies';
+import { ENEMIES, ItemKind, Squad, WeaponKind } from './enemies';
 import { makeAura } from './aura';
 import { W, H } from './draw';
 
@@ -24,22 +24,35 @@ export interface Stage {
 }
 
 type Run = (w: World) => void;
-const { fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup } = ENEMIES;
+const { fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup, speedboat, rocketTruck, shieldTank, skimmer, cryo, repair } = ENEMIES;
+
+/** Puts a fighter of flight s in at (x, y); the first of a flight leads it. */
+function wing(w: World, s: Squad, k: number, x: number, y: number, p: number[]) {
+  const e = w.spawn(fighter, x, y, p);
+  e.squad = s;
+  e.lead = k === 0;
+  // The leader takes a little more.
+  if (e.lead) e.maxHp = e.hp *= 1.5;
+}
+const flight = (): Squad => ({ broken: false });
 
 /** n fighters diving one after another down column x. */
 export const dive = (x: number, n = 5, gap = 12): Run => (w) => {
-  for (let k = 0; k < n; k++) w.after(k * gap, () => w.spawn(fighter, x, -12, [0, 0, k * 4]));
+  const s = flight();
+  for (let k = 0; k < n; k++) w.after(k * gap, () => wing(w, s, k, x, -12, [0, 0, k * 4]));
 };
 
 /** A line of fighters sweeping in from one side at height y. */
 export const sweep = (fromLeft: boolean, y: number, n = 6): Run => (w) => {
-  for (let k = 0; k < n; k++) w.after(k * 10, () => w.spawn(fighter, fromLeft ? -12 : W + 12, y, [1, y, k * 3]));
+  const s = flight();
+  for (let k = 0; k < n; k++) w.after(k * 10, () => wing(w, s, k, fromLeft ? -12 : W + 12, y, [1, y, k * 3]));
 };
 
 /** A V of fighters that dive to row `turn` and climb away again. */
 export const swoop = (cx: number, turn: number): Run => (w) => {
   const offs = [0, -18, 18, -36, 36];
-  offs.forEach((dx, k) => w.after(k * 6, () => w.spawn(fighter, cx + dx, -12, [2, turn, k * 5])));
+  const s = flight();
+  offs.forEach((dx, k) => w.after(k * 6, () => wing(w, s, k, cx + dx, -12, [2, turn, k * 5])));
 };
 
 export const gun = (x: number, row = 70, drop?: ItemKind): Run => (w) => void w.spawn(gunship, x, -30, [row], drop);
@@ -84,7 +97,8 @@ export const ship = (x: number, speed = 0.25, vx = 0): Run => (w) => void w.spaw
 
 /** Fighters that come down column x one after another and loop the loop at row `row`. */
 export const loops = (x: number, n = 4, row = 120): Run => (w) => {
-  for (let k = 0; k < n; k++) w.after(k * 14, () => w.spawn(fighter, x, -12, [3, row, 999]));
+  const s = flight();
+  for (let k = 0; k < n; k++) w.after(k * 14, () => wing(w, s, k, x, -12, [3, row, 999]));
 };
 
 /** Pairs of fighters crossing on diagonals from both top corners. */
@@ -101,5 +115,31 @@ export const chopper = (x: number, row = 80, drop?: ItemKind): Run => (w) => voi
 
 /** Pop-up turrets at these columns, each a little out of step with the last. */
 export const hatch = (...xs: number[]): Run => (w) => xs.forEach((x, k) => void w.spawn(popup, x, -18, [k * 37]));
+
+/** Speedboats on the water nearest these columns; none where there is no water. */
+export const boats = (...xs: number[]): Run => (w) => {
+  const wet = (x: number) => x > 14 && x < W - 14 && w.terrain.levelAt(x, -16, w.dist) === 0;
+  xs.forEach((x, k) => {
+    for (let d = 0; d < W; d += 8) {
+      const at = wet(x - d) ? x - d : wet(x + d) ? x + d : null;
+      if (at !== null) return void w.spawn(speedboat, at, -16, [k % 2 ? -1 : 1]);
+    }
+  });
+};
+
+/** A rocket truck coming down column x. */
+export const truck = (x: number, drop?: ItemKind): Run => (w) => void w.spawn(rocketTruck, x, -18, [0, 0.2], drop);
+
+/** Shield tanks rolling down these columns. */
+export const plated = (...xs: number[]): Run => (w) => xs.forEach((x, k) => w.after(k * 24, () => w.spawn(shieldTank, x, -18, [0, 0.15])));
+
+/** Sand skimmers down the left edge (-1), the right (1), or both. */
+export const skim = (...sides: number[]): Run => (w) => sides.forEach((s, k) => w.after(k * 20, () => w.spawn(skimmer, s < 0 ? 18 : W - 18, -14, [s, k * 14])));
+
+/** A cold gun at column x. */
+export const coldGun = (x: number, medal = true): Run => (w) => void w.spawn(cryo, x, -16, [], medal ? 'medal' : undefined);
+
+/** A repair drone, a little after whatever it is to look after. */
+export const medic = (x = W / 2, delay = 60): Run => (w) => w.after(delay, () => w.spawn(repair, x, -14));
 
 export const both = (...fns: Run[]): Run => (w) => fns.forEach((f) => f(w));

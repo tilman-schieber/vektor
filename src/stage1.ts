@@ -1,6 +1,6 @@
 // Stage 1: over the ocean, across the beach, up a jungle river, into the base. The flying
 // fortress waits at the end.
-import { Stage, Wave, dive, sweep, swoop, gun, cargo, tanks, pillbox, chopper, loops, cross, hatch, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, cargo, tanks, pillbox, chopper, loops, cross, hatch, boats, truck, both } from './stage';
 import { sub } from './mid';
 import { COLS, noise } from './terrain';
 import { FORTRESS } from './boss';
@@ -46,13 +46,15 @@ const WAVES: Wave[] = [
   { at: 400, run: sub() },
   // Open sea.
   { at: 60, run: dive(60) },
-  { at: 160, run: dive(180) },
+  { at: 130, run: boats(190) },
+  { at: 180, run: dive(180) },
   { at: 260, run: sweep(true, 80) },
   { at: 330, run: cargo(120) },
   { at: 860, run: swoop(70, 160) },
-  { at: 900, run: swoop(170, 160) },
+  { at: 900, run: boats(60, 180) },
+  { at: 960, run: boats(110) },
   { at: 1060, run: dive(80) },
-  { at: 1180, run: sweep(false, 90) },
+  { at: 1160, run: sweep(false, 90) },
   // The coast.
   { at: 1352, run: both(tanks(40, 3), cargo(190, 'missile')) },
   { at: 1432, run: sweep(true, 100) },
@@ -67,29 +69,29 @@ const WAVES: Wave[] = [
   { at: 2132, run: cargo(60, 'laser') },
   { at: 2212, run: both(tanks(30, 4), tanks(210, 4)) },
   { at: 2332, run: sweep(false, 90, 8) },
-  { at: 2412, run: pillbox(120) },
+  { at: 2412, run: truck(120, 'medal') },
   { at: 2472, run: dive(80, 5) },
   { at: 2512, run: dive(160, 5) },
   { at: 2612, run: gun(120, 70, 'bomb') },
   { at: 2752, run: both(tanks(W + 12, 4, -0.6, 0, 80), sweep(true, 120)) },
   { at: 2852, run: both(pillbox(50), pillbox(190)) },
-  { at: 2932, run: cargo(160) },
+  { at: 2932, run: both(cargo(160), truck(60)) },
   { at: 3012, run: both(swoop(120, 180), dive(30, 4), dive(210, 4)) },
   { at: 3152, run: gun(120, 70) },
-  { at: 3312, run: tanks(120, 5) },
+  { at: 3312, run: both(truck(70), tanks(170, 3)) },
   { at: 3392, run: sweep(true, 70, 8) },
   { at: 3452, run: sweep(false, 110, 8) },
   { at: 3552, run: both(pillbox(30), pillbox(90), pillbox(150), pillbox(210)) },
   // The base.
-  { at: 3712, run: cargo(100, 'missile') },
+  { at: 3712, run: both(cargo(100, 'missile'), truck(180)) },
   { at: 3772, run: both(tanks(40, 3), tanks(200, 3)) },
   { at: 3852, run: both(pillbox(60), pillbox(180), swoop(120, 140)) },
   { at: 3952, run: gun(120, 60) },
-  { at: 4052, run: both(pillbox(40), pillbox(120), pillbox(200)) },
+  { at: 4052, run: both(pillbox(40), truck(120, 'medal'), pillbox(200)) },
   { at: 4132, run: both(dive(50, 6, 8), dive(190, 6, 8)) },
   { at: 4232, run: cargo(140, 'missile') },
   { at: 4312, run: both(tanks(-12, 4, 0.6, 0, 100), tanks(W + 12, 4, -0.6, 0, 160)) },
-  { at: 4412, run: both(pillbox(80), pillbox(160)) },
+  { at: 4412, run: both(truck(80, 'medal'), pillbox(160)) },
   { at: 4492, run: both(gun(70, 70), gun(170, 70)) },
   { at: 4652, run: both(swoop(80, 150), swoop(160, 150)) },
   { at: 4752, run: cargo(120, 'bomb') },
