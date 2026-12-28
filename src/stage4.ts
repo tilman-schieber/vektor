@@ -1,6 +1,6 @@
 // Stage 4: a ruined city at night. Over the outskirts and downtown, across the river, past the
 // power plant and up the boulevard, where the walker comes stomping.
-import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, scramble, heavy, swarm, chopper, hatch, loops, cross, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, scramble, heavy, swarm, chopper, hatch, loops, cross, truck, medic, both } from './stage';
 import { gunChopper } from './mid';
 import { COLS, TILE, noise, Terrain } from './terrain';
 import { WALKER } from './boss';
@@ -88,7 +88,12 @@ const { trainEngine, trainCar } = ENEMIES;
  * Pop-up turrets on the rooftops near these columns, each a little out of step with the last.
  * They snap to the middle of a block (blocks are 5 tiles wide, starting at x 0).
  */
-const hatches = (...xs: number[]) => hatch(...new Set(xs.map((x) => 40 + 80 * Math.max(0, Math.min(2, Math.round((x - 40) / 80))))));
+const blocks = (xs: number[]) => [...new Set(xs.map((x) => 40 + 80 * Math.max(0, Math.min(2, Math.round((x - 40) / 80)))))];
+const hatches = (...xs: number[]) => hatch(...blocks(xs));
+/** Snipers' nests on the same rooftops, well out of step with each other. */
+const nests = (...xs: number[]) => (w: World) => blocks(xs).forEach((x, k) => void w.spawn(ENEMIES.sniper, x, -16, [k * 70], k ? undefined : 'medal'));
+/** A transport helicopter over the street at x 160. */
+const airlift = (row = 70) => (w: World) => void w.spawn(ENEMIES.transport, 160, -30, [row]);
 
 /** An armoured train down the railway: the engine and n gun cars. */
 const train = (cars: number, speed = 0.45) => (w: World) => {
@@ -108,14 +113,14 @@ const WAVES: Wave[] = [
   { at: 460, run: train(3) },
   { at: 600, run: swoop(160, 150) },
   { at: 700, run: both(chopper(30, 60), chopper(210, 90)) },
-  { at: 820, run: gun(150, 70) },
+  { at: 820, run: airlift() },
   // Downtown.
-  { at: 960, run: hatches(40, 120, 200) },
+  { at: 960, run: both(hatches(120), nests(40, 200)) },
   { at: 1060, run: scramble(3) },
   { at: 1160, run: train(4) },
   { at: 1240, run: cargo(160, 'missile') },
   { at: 1320, run: both(sweep(true, 70), chopper(200, 110)) },
-  { at: 1440, run: hatches(120, 180) },
+  { at: 1440, run: nests(120, 200) },
   { at: 1540, run: swarm(160, 8) },
   { at: 1660, run: heavy(150, 'bomb') },
   { at: 1780, run: both(hatches(40, 200), chopper(120, 60)) },
@@ -123,21 +128,21 @@ const WAVES: Wave[] = [
   // The river.
   { at: 2300, run: cargo(150, 'plasma') },
   // The power plant.
-  { at: 2560, run: both(tanks(160, 3), tanks(220, 3)) },
+  { at: 2560, run: both(airlift(60), tanks(220, 3)) },
   { at: 2660, run: train(4) },
   { at: 2760, run: both(hatches(140, 200), swarm(120, 8)) },
-  { at: 2900, run: both(heavy(100), heavy(190)) },
-  { at: 3040, run: both(chopper(30, 70), chopper(210, 100), sweep(false, 120, 6)) },
+  { at: 2900, run: both(heavy(100), heavy(190), medic()) },
+  { at: 3040, run: both(chopper(30, 70), airlift(80), sweep(false, 120, 6)) },
   { at: 3180, run: cargo(120, 'missile') },
   { at: 3260, run: train(6, 0.6) },
   { at: 3400, run: both(hatches(120, 170, 220), scramble(4, 60)) },
   { at: 3560, run: both(shielded('vulcan', 70, 60), gun(180, 80)) },
   // The boulevard.
-  { at: 3760, run: both(hatches(30, 210), chopper(120, 70)) },
-  { at: 3880, run: both(tanks(-12, 4, 0.6, 0, 90), tanks(W + 12, 4, -0.6, 0, 150)) },
+  { at: 3760, run: both(nests(30, 210), chopper(120, 70)) },
+  { at: 3880, run: both(truck(120), tanks(W + 12, 4, -0.6, 0, 150)) },
   { at: 4000, run: swarm(120, 10, 40) },
   { at: 4120, run: both(chopper(40, 80), chopper(200, 110)) },
-  { at: 4260, run: both(hatches(30, 210), dive(120, 6, 10)) },
+  { at: 4260, run: both(hatches(30), nests(210), dive(120, 6, 10)) },
   { at: 4400, run: cargo(120, 'bomb') },
   // More variety: helicopters, aerobatics, hatches.
   { at: 540, run: loops(60, 4, 120) },

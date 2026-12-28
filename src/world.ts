@@ -637,6 +637,7 @@ export class World {
   private bites(e: Enemy, by: HitBy) {
     const a = this.auraOf(e);
     if (a) return a.weapon === by;
+    if (e.cover) return false;
     if (e.def.onHit) return by === 'vulcan';
     return !e.def.only || e.def.only === by;
   }
@@ -671,7 +672,7 @@ export class World {
 
   /** True if a shield (the frigate's) stands between (x, y) and e: a bolt only gets in through its gap. */
   private behindShield(e: Enemy, x: number, y: number) {
-    if (!e.def.blocks) return false;
+    if (!e.def.blocks || e.def.mirror) return false;
     const d = Math.hypot(e.x - x, e.y - y);
     for (let s = 0; s < d; s += 4) if (e.def.blocks(e, x + ((e.x - x) * s) / d, y + ((e.y - y) * s) / d)) return true;
     return false;
@@ -827,6 +828,7 @@ export class World {
       e.y += e.vy;
       e.t++;
       if (e.flash > 0) e.flash--;
+      if (e.cover) e.cover--;
       if (e.aura) {
         e.aura.t++;
         if (e.aura.flash > 0) e.aura.flash--;
@@ -869,6 +871,12 @@ export class World {
     if (e.dead) return;
     const a = this.auraOf(e);
     if (a) return this.hitAura(a, x, y, dmg, by);
+    if (by && e.cover) {
+      // A shield drone looks after it.
+      sfx.deflect();
+      this.particles.push({ x, y, vx: (this.rng() - 0.5) * 2, vy: 0.8, life: 8, color: '#78f8f8' });
+      return;
+    }
     if (by && e.def.onHit) return e.def.onHit(e, this, by);
     if (by && e.def.only && e.def.only !== by) return this.deflect(x, y, e.def.only, by);
     if (e.armored) {
@@ -1088,8 +1096,9 @@ export class World {
           continue;
         }
         // A shield stops the shot where it meets it.
-        if (e.def.blocks?.(e, s.x, s.y)) {
+        if (e.def.blocks?.(e, s.x, s.y) && !(e.def.mirror && s.kind === 'missile')) {
           s.dead = true;
+          e.def.mirror?.(e, this, s.x, s.y);
           this.particles.push({ x: s.x, y: s.y, vx: 0, vy: -0.5, life: 6, color: '#78f8f8' });
           continue;
         }

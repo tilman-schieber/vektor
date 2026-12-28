@@ -24,17 +24,17 @@ export interface Stage {
 }
 
 type Run = (w: World) => void;
-const { fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup, speedboat, rocketTruck, shieldTank, skimmer, cryo, repair } = ENEMIES;
+const { fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup, speedboat, rocketTruck, shieldTank, skimmer, cryo, repair, flameTank } = ENEMIES;
 
 /** Puts a fighter of flight s in at (x, y); the first of a flight leads it. */
-function wing(w: World, s: Squad, k: number, x: number, y: number, p: number[]) {
-  const e = w.spawn(fighter, x, y, p);
+export function wing(w: World, s: Squad, k: number, x: number, y: number, p: number[], def = fighter) {
+  const e = w.spawn(def, x, y, p);
   e.squad = s;
   e.lead = k === 0;
   // The leader takes a little more.
   if (e.lead) e.maxHp = e.hp *= 1.5;
 }
-const flight = (): Squad => ({ broken: false });
+export const flight = (): Squad => ({ broken: false });
 
 /** n fighters diving one after another down column x. */
 export const dive = (x: number, n = 5, gap = 12): Run => (w) => {
@@ -141,5 +141,8 @@ export const coldGun = (x: number, medal = true): Run => (w) => void w.spawn(cry
 
 /** A repair drone, a little after whatever it is to look after. */
 export const medic = (x = W / 2, delay = 60): Run => (w) => w.after(delay, () => w.spawn(repair, x, -14));
+
+/** Flame tanks rolling down from these columns. */
+export const flamers = (...xs: number[]): Run => (w) => xs.forEach((x, k) => w.after(k * 40, () => w.spawn(flameTank, x, -18)));
 
 export const both = (...fns: Run[]): Run => (w) => fns.forEach((f) => f(w));

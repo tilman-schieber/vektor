@@ -1,6 +1,6 @@
 import { Game, MENU, MUSIC_NAMES, NAME_LEN, CARD_FRAMES, TALLY_AT } from './game';
 import { World, PLASMA_REACH, Player, Shot, Blast, Item, Popup, chargesFor, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES, MORTAR_FUSE, MORTAR_R } from './world';
-import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW, SEAMINE_FUSE, SEAMINE_BLINK, CRYO_CYCLE, CRYO_AIM, CRYO_FIRE, CRYO_STOP, mending } from './enemies';
+import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW, SEAMINE_FUSE, SEAMINE_BLINK, CRYO_CYCLE, CRYO_AIM, CRYO_FIRE, CRYO_STOP, mending, SNIPER_CYCLE, SNIPER_AIM, SNIPER_LOCK, SNIPER_FIRE, hopHeight, COVER_R } from './enemies';
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, SHIELD_BACK, shieldGap, shieldOff } from './mid';
 import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES } from './boss';
@@ -34,6 +34,7 @@ function enemySprite(e: Enemy) {
   if (['fighter', 'raider', 'interceptor', 'rocket', 'wormHead', 'wormBody', 'serpentHead', 'serpentBody'].includes(e.def.name)) return rotated(name, stepFor(e.vx, e.vy || 0.01));
   // It races the ship north, so nose up.
   if (e.def.name === 'skimmer') return rotated(name, 16);
+  if (e.def.name === 'mirror') return rotated(name, stepFor(Math.sin(e.aim), Math.cos(e.aim)));
   // Asteroids tumble, each its own way round.
   if (e.def.name === 'asteroid') return rotated(name, Math.floor(e.t / 7) * ((e.p[0] ?? 0) < 0 ? -1 : 1));
   return spr(name);
@@ -77,7 +78,16 @@ function drawGroundEnemy(ctx: Ctx, e: Enemy, w: World, frame: number) {
     drawAt(ctx, e.flash > 0 || hot ? flash(e.def.sprite) : spr(e.def.sprite), e.x, e.y + Math.sin(frame / 12 + e.x));
     return;
   }
-  if (e.def.name === 'shieldTank') {
+  if (e.def.name === 'lavaHopper') {
+    // Bigger the higher it leaps, its shadow falling away below it.
+    const h = hopHeight(e), s = e.flash > 0 ? flash(e.def.sprite) : spr(e.def.sprite);
+    if (h > 0) drawShadow(ctx, e.def.sprite, e.x, e.y, h * 1.4);
+    else for (let k = 0; k < 3; k++) disc(ctx, e.x - 9 + k * 9, e.y + 8 + ((frame >> 3) + k) % 2, 1.5, '#ffb030');
+    const d = Math.round(s.width * (1 + h * 0.4));
+    ctx.drawImage(s, Math.round(e.x - d / 2), Math.round(e.y - d / 2), d, d);
+    return;
+  }
+  if (e.def.name === 'shieldTank' || e.def.name === 'flameTank') {
     drawAt(ctx, e.flash > 0 ? flash(e.def.sprite) : rotated(e.def.sprite, stepFor(Math.sin(e.aim), Math.cos(e.aim))), e.x, e.y);
     return;
   }
@@ -146,6 +156,7 @@ function drawGroundEnemy(ctx: Ctx, e: Enemy, w: World, frame: number) {
   }
   drawAt(ctx, enemySprite(e), e.x, e.y);
   if (e.def.name === 'cryo') drawBarrel(ctx, e.x, e.y, e.aim, 13);
+  if (e.def.name === 'sniper') drawBarrel(ctx, e.x, e.y, e.aim, 14);
   if (e.def.name === 'trainCar') drawBarrel(ctx, e.x, e.y, e.aim, 11);
   if (e.def.name === 'artillery') drawAt(ctx, rotated('enemies/artillery_barrel', stepFor(Math.sin(e.aim), Math.cos(e.aim))), e.x, e.y);
 }
@@ -807,6 +818,31 @@ function drawFields(ctx: Ctx, w: World, frame: number) {
       if (k >= CRYO_FIRE && k < CRYO_STOP) ray(x, y, tx, ty, [[14, 'rgba(120,220,252,0.22)'], [8, frame % 4 < 2 ? 'rgba(168,236,252,0.5)' : 'rgba(120,216,252,0.5)'], [2, 'rgba(252,252,252,0.8)']]);
       else if (k >= CRYO_AIM && k < CRYO_FIRE && frame % 4 < 2) ray(x, y, tx, ty, [[1, 'rgba(120,220,252,0.7)']]);
     }
+    if (e.def.name === 'sniper' && e.y > 4) {
+      // A thin red line that follows the ship; it stands still and burns brighter just before the shot.
+      const k = (e.t + (e.p[0] ?? 0)) % SNIPER_CYCLE, sin = Math.sin(e.aim), cos = Math.cos(e.aim);
+      if (k >= SNIPER_AIM && k < SNIPER_FIRE) ray(e.x + sin * 14, e.y + cos * 14, e.x + sin * 420, e.y + cos * 420, k < SNIPER_LOCK ? [[1, 'rgba(248,56,40,0.55)']] : [[3, 'rgba(248,56,40,0.4)'], [1, frame % 4 < 2 ? WHITE : '#f87858']]);
+    }
+    if (e.def.name === 'shieldDrone') {
+      ctx.globalAlpha = 0.3;
+      disc(ctx, e.x, e.y, COVER_R, 'rgba(60,216,248,0.25)');
+      ctx.strokeStyle = '#78f8f8';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = frame / 3;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, COVER_R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    if (e.cover) {
+      ctx.strokeStyle = frame % 6 < 3 ? '#78f8f8' : '#3cbcfc';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, (e.r ?? e.def.r) + 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (e.def.name === 'repair' && mending(e)) ray(e.x, e.y, e.link!.x, e.link!.y, [[4, 'rgba(88,232,96,0.3)'], [1, frame % 6 < 3 ? '#a8fca8' : '#58d854']]);
     if (e.def.name === 'gravity') {
       // A ring of dashes turning inward, faint, to show how far the pull reaches.
@@ -1061,6 +1097,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
     }
     drawAt(ctx, enemySprite(e), e.x, e.y);
     if (e.def.name === 'heli') drawRotor(ctx, e.x, e.y, w.frame);
+    if (e.def.name === 'transport') for (const dx of [-17.5, 17.5]) drawRotor(ctx, e.x + dx, e.y + 0.5, w.frame + dx, 22);
     if (e.def.name === 'attackChopper') {
       drawRotor(ctx, e.x, e.y + CHOPPER_HUB, w.frame, 64);
     }
