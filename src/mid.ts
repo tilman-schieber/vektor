@@ -370,7 +370,7 @@ export const SHIELD_GAP = 0.85;
 export const shieldGap = (e: Enemy) => e.p[0] ?? 0;
 
 /** A bomb knocks the frigate's shield out for this many frames; it flickers back over the last SHIELD_BACK. */
-export const SHIELD_OFF = 60 * 6;
+export const SHIELD_OFF = 60 * 3;
 export const SHIELD_BACK = 50;
 /** Frames until the frigate's shield is back, 0 while it is up. */
 export const shieldOff = (e: Enemy) => e.p[1] ?? 0;
