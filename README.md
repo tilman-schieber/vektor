@@ -18,7 +18,7 @@ Carriers drop items when shot down, each a little weapon of its own. There are t
 | --- | --- |
 | Gatling (red) | Vulcan: a spread that widens with every level |
 | Emitter (blue) | Laser: a narrow beam that bends after the ship and goes through what it hits. Boss armour takes some of its edge off |
-| Tesla coil (violet) | Plasma: lightning that finds the nearest enemy by itself and jumps on to the next, one more each level. Made for swarms and for flying without aiming, but it only reaches so far (a third of the screen at level 1, half at level 5; bosses and mid-bosses draw it from further) and fades with every jump |
+| Tesla coil (violet) | Plasma: lightning that finds the nearest enemy by itself and jumps on to the next, one more each level. Made for swarms and for flying without aiming, but it only reaches so far (two fifths of the screen at level 1, half at level 5: a dotted arc shows how far, and brackets mark what it would strike; bosses and mid-bosses draw it from further) and fades with every jump |
 | Missile pod (green) | Homing missiles, on top of any weapon, up to 5; a full rack of five reloads faster |
 | Bomb (yellow) | One more bomb, up to 7 |
 | Medal | Hidden in bunkers. Each is worth 500 more than the last, up to 10000; miss one and it is back to 500 |

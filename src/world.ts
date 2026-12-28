@@ -155,9 +155,9 @@ const LASER_VS_BOSS = 0.65;
 /** And of a plasma bolt's: its chain hits every part at once. */
 const PLASMA_VS_BOSS = 0.6;
 /** Plasma, per level: how far the first bolt reaches, and how far it jumps on. At MAX about half the screen. */
-export const PLASMA_REACH = [110, 125, 140, 155, 170];
+export const PLASMA_REACH = [130, 140, 150, 160, 170];
 /** Bosses and mid-bosses draw the first bolt from this much further, so it strikes them from low on the screen too. */
-export const PLASMA_BOSS_REACH = 85;
+export const PLASMA_BOSS_REACH = 70;
 const PLASMA_JUMP = [50, 58, 66, 74, 82];
 /** What is left of a bolt's bite after each jump. */
 const PLASMA_FADE = 0.85;
@@ -545,6 +545,34 @@ export class World {
     return true;
   }
 
+  /** What ship p's plasma would strike first from where it is, and where; null with nothing in reach. */
+  plasmaLock(p: Player) {
+    return this.plasmaTarget(p, p.x, p.y - 12, PLASMA_REACH[p.level - 1], new Set());
+  }
+
+  /** The bolt's next target from (x, y), of those not hit yet; `dull` if plasma can't hurt it. */
+  private plasmaTarget(p: Player, x: number, y: number, reach: number, hit: Set<Enemy>) {
+    const first = !hit.size;
+    let best: { e: Enemy; x: number; y: number; dull: boolean } | null = null, bd = Infinity;
+    for (const e of this.enemies) {
+      if (hit.has(e) || e.dead || e.hidden || e.hp <= 0) continue;
+      const a = this.auraOf(e);
+      // A shielded boss is struck once, on its shield.
+      if (a ? e.def.name === 'part' && e !== this.boss?.core : e.armored) continue;
+      const [ax, ay] = a ? auraEdge(a, ...this.auraAt(e), x, y) : [e.x, e.y];
+      if (ax <= 0 || ax >= W || ay <= PLASMA_TOP || ay >= H || this.behindShield(e, x, y)) continue;
+      const d = Math.hypot(ax - x, ay - y);
+      const drawn = first && (e.def.name === 'part' || e.def.mid) ? PLASMA_BOSS_REACH : 0;
+      if (d >= reach + drawn) continue;
+      // What it can't hurt comes last, and never as a stepping stone. Ahead of the ship counts as nearer.
+      const dull = !this.bites(e, 'plasma');
+      if (dull && !first) continue;
+      const rank = d + (dull ? 1000 : 0) + (first && ay > p.y ? 40 : 0);
+      if (rank < bd) (bd = rank), (best = { e, x: ax, y: ay, dull });
+    }
+    return best;
+  }
+
   /**
    * Plasma: a bolt to the nearest enemy in reach, then on from each to the nearest not yet hit,
    * level + 1 in all, a little weaker with every jump. Strong on many small ones, and needs no
@@ -556,28 +584,13 @@ export class World {
     const hit = new Set<Enemy>();
     let x = p.x, y = p.y - 12, reach = PLASMA_REACH[p.level - 1];
     for (let n = 0; n <= p.level; n++) {
-      let best: Enemy | null = null, bd = Infinity, bx = 0, by = 0;
-      for (const e of this.enemies) {
-        if (hit.has(e) || e.dead || e.hidden || e.hp <= 0) continue;
-        const a = this.auraOf(e);
-        // A shielded boss is struck once, on its shield.
-        if (a ? e.def.name === 'part' && e !== this.boss?.core : e.armored) continue;
-        const [ax, ay] = a ? auraEdge(a, ...this.auraAt(e), x, y) : [e.x, e.y];
-        if (ax <= 0 || ax >= W || ay <= PLASMA_TOP || ay >= H || this.behindShield(e, x, y)) continue;
-        const d = Math.hypot(ax - x, ay - y);
-        const drawn = n === 0 && (e.def.name === 'part' || e.def.mid) ? PLASMA_BOSS_REACH : 0;
-        if (d >= reach + drawn) continue;
-        // What it can't hurt comes last, and never as a stepping stone. Ahead of the ship counts as nearer.
-        const dull = !this.bites(e, 'plasma');
-        if (dull && n > 0) continue;
-        const rank = d + (dull ? 1000 : 0) + (n === 0 && ay > p.y ? 40 : 0);
-        if (rank < bd) (bd = rank), (best = e), (bx = ax), (by = ay);
-      }
-      if (!best) break;
+      const next = this.plasmaTarget(p, x, y, reach, hit);
+      if (!next) break;
+      const { e: best, x: bx, y: by, dull } = next;
       hit.add(best);
       pts.push((x = bx), (y = by));
       this.damage(best, best.def.name === 'part' && !this.boss?.aura ? dmg * PLASMA_VS_BOSS : dmg, 'plasma', bx, by);
-      if (bd >= 1000) break;
+      if (dull) break;
       dmg *= PLASMA_FADE;
       reach = PLASMA_JUMP[p.level - 1];
     }
