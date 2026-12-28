@@ -80,6 +80,8 @@ export interface EnemyDef {
   blocks?(e: Enemy, x: number, y: number): boolean;
   /** What it blocks bounces back: called with where it was struck. Plasma and missiles get past. */
   mirror?(e: Enemy, w: World, x: number, y: number): void;
+  /** Enemy bullets that reach it break on it, and wear it down. */
+  shelters?: boolean;
   /** Only this weapon can hurt it. */
   only?: WeaponKind;
   /** This weapon bites deeper into it, the others less. */

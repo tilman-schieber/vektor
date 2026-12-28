@@ -5,7 +5,8 @@ import type { World } from './world';
 import type { EnemyDef, WeaponKind } from './enemies';
 import { aimAt, ring } from './bullets';
 import { sfx } from './audio';
-import { W } from './draw';
+import { W, H } from './draw';
+import { MORTAR_FUSE } from './world';
 
 const wrap = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -139,7 +140,71 @@ const relay: EnemyDef = {
   update() {},
 };
 
-export const TRICKS = { torpedo, dart, spark, ball, iceBlock, relay };
+/** A wrecked car flying from (p[0], p[1]) to (p[2], p[3]), where a marker waits for it. Shot down, it never lands. */
+const car: EnemyDef = {
+  name: 'car',
+  sprite: '',
+  hp: 6,
+  score: 800,
+  r: 10,
+  ground: false,
+  update(e, w) {
+    const [x0, y0, x1, y1] = e.p, k = (e.t + 1) / MORTAR_FUSE;
+    e.vx = x0 + (x1 - x0) * k - e.x;
+    e.vy = y0 + (y1 - y0) * k - e.y;
+    e.aim += 0.09;
+    if (k < 1) return;
+    e.dead = true;
+    ring(w, x1, y1, 5, 1.1, e.aim);
+  },
+  onDeath(e, w) {
+    w.marks = w.marks.filter((m) => m.x !== e.p[2] || m.y !== e.p[3]);
+    w.debris(e.x, e.y, 10, '#c0c0c8');
+  },
+};
+
+/** Frames a floe drifts before it sinks. */
+export const FLOE_LIFE = 260;
+
+/** An ice floe: enemy shots break on it, and break it in the end. Yours pass over. */
+const floe: EnemyDef = {
+  name: 'floe',
+  sprite: '',
+  hp: 12,
+  score: 0,
+  r: 17,
+  ground: true,
+  sinks: true,
+  shelters: true,
+  update(e) {
+    if (e.t >= FLOE_LIFE) e.dead = true;
+  },
+  onDeath(e, w) {
+    w.debris(e.x, e.y, 14, '#c8ecfc');
+  },
+};
+
+export const TRICKS = { torpedo, dart, spark, ball, iceBlock, relay, car, floe };
+
+/** Throws a car from (x, y) at a ship. */
+export function throwCar(w: World, x: number, y: number) {
+  if (!w.anyAlive) return;
+  const p = w.target(x, H), clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  const tx = clamp(p.x + (w.rng() - 0.5) * 50, 16, W - 16), ty = clamp(p.y + (w.rng() - 0.5) * 20, 150, H - 30);
+  w.mark(tx, ty);
+  w.spawn(car, x, y, [x, y, tx, ty]).seen = true;
+  sfx.mortar();
+}
+
+/** Three floes across the lower half. */
+export function layFloes(w: World) {
+  for (let k = 0; k < 3; k++) {
+    const e = w.spawn(floe, 45 + k * 75 + (w.rng() - 0.5) * 24, 226 + (w.rng() - 0.5) * 24);
+    e.vx = (w.rng() - 0.5) * 0.3;
+    // Nothing of the player's hits it or homes in on it.
+    e.hidden = true;
+  }
+}
 
 export function fireTorpedo(w: World, x: number, y: number, ang = 0) {
   if (!w.anyAlive) return;
