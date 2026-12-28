@@ -1,6 +1,6 @@
 // Stage 3: the arctic. Over the polar sea and its floes, across the pack ice and the snowfield,
 // over the naval base and out to the anchorage, where the battleship lies.
-import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, pillbox, battery, scramble, heavy, swarm, ship, chopper, loops, cross, hatch, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, pillbox, battery, scramble, heavy, swarm, ship, chopper, loops, cross, hatch, coldGun, medic, both } from './stage';
 import { breaker } from './mid';
 import { COLS, TILE, noise } from './terrain';
 import { BATTLESHIP } from './boss';
@@ -57,7 +57,7 @@ const WAVES: Wave[] = [
   // The pack ice.
   { at: 960, run: leadShip },
   { at: 1040, run: both(sweep(true, 80), cargo(180, 'missile')) },
-  { at: 1160, run: both(pillbox(40), pillbox(200)) },
+  { at: 1160, run: both(pillbox(40), coldGun(200)) },
   { at: 1240, run: leadShip },
   { at: 1300, run: swarm(120, 10, 40) },
   { at: 1440, run: both(swoop(70, 160), swoop(170, 160)) },
@@ -66,25 +66,25 @@ const WAVES: Wave[] = [
   // The snowfield.
   { at: 1800, run: both(tanks(40, 4), tanks(200, 4)) },
   { at: 1900, run: scramble(4, 60) },
-  { at: 2000, run: both(battery(60), battery(180)) },
+  { at: 2000, run: both(coldGun(60), battery(180)) },
   { at: 2100, run: cargo(80, 'plasma') },
   { at: 2180, run: swarm(160, 8) },
   { at: 2220, run: both(chopper(200, 70), cross(2)) },
   { at: 2300, run: both(tanks(-12, 4, 0.6, 0, 100), dive(180, 5)) },
-  { at: 2420, run: both(gun(70, 60), gun(170, 90)) },
-  { at: 2600, run: both(pillbox(40), battery(120), pillbox(200)) },
+  { at: 2420, run: both(gun(70, 60), gun(170, 90), medic()) },
+  { at: 2600, run: both(pillbox(40), coldGun(120), pillbox(200)) },
   { at: 2700, run: swarm(80, 8) },
   { at: 2740, run: swarm(160, 8) },
-  { at: 2880, run: heavy(120) },
+  { at: 2880, run: both(heavy(120), medic(60)) },
   { at: 3000, run: scramble(5, 50) },
   // The naval base.
   { at: 3140, run: cargo(160, 'missile') },
-  { at: 3220, run: both(battery(40), battery(120), battery(200)) },
+  { at: 3220, run: both(battery(40), coldGun(120), battery(200)) },
   { at: 3340, run: both(tanks(-12, 4, 0.6, 0, 80), tanks(W + 12, 4, -0.6, 0, 150)) },
   { at: 3440, run: both(sweep(false, 70, 8), swarm(120, 8)) },
-  { at: 3560, run: both(pillbox(60), pillbox(180)) },
+  { at: 3560, run: both(pillbox(60), coldGun(180)) },
   { at: 3640, run: both(gun(60, 70), shielded('laser', 180, 70)) },
-  { at: 3860, run: both(heavy(70), heavy(170)) },
+  { at: 3860, run: both(heavy(70), heavy(170), medic()) },
   { at: 3980, run: both(battery(80), battery(160), scramble(3)) },
   // The anchorage.
   { at: 4160, run: both(ship(50, 0.3), ship(190, 0.3)) },

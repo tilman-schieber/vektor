@@ -71,8 +71,6 @@ export class Boss {
   spin = 0;
   /** Special attacks, for the bosses that have them. A beam aims for BEAM_AIM frames, then fires. */
   beam: { t: number; ang: number; twin?: boolean } | null = null;
-  /** Mortar shells on their way down: where they land, and frames since launch. */
-  marks: { x: number; y: number; t: number }[] = [];
   /** A searchlight's heading (0 straight down), or null when off. */
   light: number | null = null;
   /** Frames the player has been in the searchlight. */
@@ -163,7 +161,6 @@ export class Boss {
       // Reeling, it holds still and holds fire.
       if (this.stun > 0) this.stun--;
       else this.def.act(this, w);
-      this.stepMarks(w);
       this.stepRelays(w);
       if (this.aura) {
         this.aura.t++;
@@ -262,22 +259,11 @@ export class Boss {
     });
   }
 
-  /** Shells on their way down: when the fuse is out, the blast. */
-  private stepMarks(w: World) {
-    for (const m of this.marks) {
-      if (++m.t < MORTAR_FUSE) continue;
-      w.blast(m.x, m.y, false, true);
-      w.debris(m.x, m.y, 8, '#8a7050');
-      for (const p of w.players) if (Math.hypot(p.x - m.x, p.y - m.y) < MORTAR_R) w.hurt(p);
-    }
-    this.marks = this.marks.filter((m) => m.t < MORTAR_FUSE);
-  }
-
   /** The ground splits from the core along `ang`: marks run down the screen, then burst one by one. */
   crack(w: World, ang: number) {
     for (let k = 0; k < 11; k++) {
       const d = 46 + k * 25, x = this.coreX + Math.sin(ang) * d, y = this.coreY + Math.cos(ang) * d;
-      if (x > 0 && x < W && y < H) w.after(k * 5, () => this.dying < 0 && this.marks.push({ x, y, t: 0 }));
+      if (x > 0 && x < W && y < H) w.after(k * 5, () => this.dying < 0 && w.mark(x, y));
     }
   }
 
@@ -289,7 +275,7 @@ export class Boss {
       this.dying = 0;
       this.body.dead = true;
       this.aura = null;
-      this.marks = [];
+      w.marks = [];
       // Whatever it had in the air goes with it.
       for (const o of w.enemies) if (o.def.only || o.def.onHit || o.def === TRICKS.relay || o.def === TRICKS.iceBlock) (o.dead = true), w.blast(o.x, o.y, false, false);
       w.bullets = [];
@@ -600,7 +586,7 @@ export const WALKER: BossDef = {
         const p = alive[Math.floor(b.t / 40) % alive.length];
         const x = Math.max(16, Math.min(W - 16, p.x + (w.rng() - 0.5) * 70));
         const y = Math.max(140, Math.min(H - 30, p.y + (w.rng() - 0.5) * 50));
-        b.marks.push({ x, y, t: 0 });
+        w.mark(x, y);
         sfx.mortar();
       }
     }
@@ -616,9 +602,6 @@ export const BEAM_AIM = 55;
 export const BEAM_LOCK = 15;
 const BEAM_FIRE = 55;
 const BEAM_HALF = 5;
-/** Mortar: frames from the marker to the blast, and the blast's reach. */
-export const MORTAR_FUSE = 70;
-export const MORTAR_R = 16;
 
 /** Where the walker's searchlight sits. */
 export const walkerHead = (b: Boss): [number, number] => [b.x, b.y - 24];

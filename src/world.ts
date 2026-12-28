@@ -27,6 +27,12 @@ export const MID_CARD = 150;
 export const DUO_TOUGHNESS = 1.5;
 /** In a 2-player game, an extra carrier comes this far through each stage. */
 const DUO_ORB_AT = 0.45;
+/** Shells on their way down: frames from the marker to the blast, and the blast's reach. */
+export const MORTAR_FUSE = 70;
+export const MORTAR_R = 16;
+/** A chilled ship: how much of its speed is left, and for how many frames after the beam has let go. */
+const CHILL_SPEED = 0.5;
+const CHILL_FRAMES = 70;
 /** Easy mode: frames until a broken shield comes back. */
 export const SHIELD_REGEN = 20 * 60;
 
@@ -59,6 +65,8 @@ export interface Player {
   shield: boolean;
   /** Frames until a broken shield is back, 0 when up or not in this mode. */
   shieldT: number;
+  /** Frames left chilled: it flies slower. */
+  chill: number;
 }
 
 export interface Shot {
@@ -148,6 +156,8 @@ const START_POWER: [number, number, number][] = [[1, 0, 1], [2, 2, 2], [3, 3, 3]
 const PLAYER_SPEED = 2;
 const SCROLL = 0.5;
 /** The weapon item swaps colour this often. */
+/** Health of a gun on something that has guns of its own. */
+const GUN_HP = 14;
 /** Plasma: frames between zaps. */
 const PLASMA_RATE = 6;
 /** How much of a laser's damage gets through a boss's armour. */
@@ -211,6 +221,8 @@ export class World {
   particles: Particle[] = [];
   bolts: Bolt[] = [];
   wrecks: Wreck[] = [];
+  /** Shells on their way down: where they land, and frames since launch. */
+  marks: { x: number; y: number; t: number }[] = [];
   popups: Popup[] = [];
   boss: Boss | null = null;
   /** Frames left of the WARNING card before the boss. */
@@ -289,7 +301,7 @@ export class World {
   private freshPlayer(id: number, lives: number): Player {
     return {
       id, lives, x: W / 2, y: H - 48, alive: true, timer: 0, invuln: 120, weapon: 'vulcan', owned: ['vulcan'], level: 1, charge: 0, missiles: 0,
-      bombs: START_BOMBS, bank: 0, cooldown: 0, missileCooldown: 0, shield: this.shielded, shieldT: 0,
+      bombs: START_BOMBS, bank: 0, cooldown: 0, missileCooldown: 0, shield: this.shielded, shieldT: 0, chill: 0,
     };
   }
 
@@ -313,6 +325,7 @@ export class World {
     // One-hit enemies stay one-hit.
     if (def.hp > 1) e.hp = def.hp * this.toughness;
     e.maxHp = e.hp;
+    if (def.guns) e.guns = def.guns.map(() => GUN_HP * this.toughness);
     e.drop = drop;
     this.enemies.push(e);
     if (def.mid) {
@@ -345,6 +358,7 @@ export class World {
     this.bullets = [];
     this.items = [];
     this.wrecks = [];
+    this.marks = [];
     this.later = [];
     this.boss = null;
     this.mid = null;
@@ -401,6 +415,7 @@ export class World {
     this.updateShots();
     if (this.boss) this.boss.update(this);
     this.updateEnemies();
+    this.updateMarks();
     this.supply();
     this.updateBullets();
     this.updateItems();
@@ -455,6 +470,7 @@ export class World {
   stageClear() {
     this.addScore(this.bullets.length * 10);
     this.bullets = [];
+    this.marks = [];
     this.state = 'clear';
     this.stateTimer = 0;
     sfx.cleared();
@@ -479,7 +495,7 @@ export class World {
         return;
       }
       // Back in from the bottom edge.
-      Object.assign(p, { alive: true, x: this.homeX(p.id), y: H + 24, timer: 50, invuln: 180, bank: 0, shield: this.shielded, shieldT: 0 });
+      Object.assign(p, { alive: true, x: this.homeX(p.id), y: H + 24, timer: 50, invuln: 180, bank: 0, shield: this.shielded, shieldT: 0, chill: 0 });
       return;
     }
     if (p.timer > 0) {
@@ -500,8 +516,14 @@ export class World {
       dx *= Math.SQRT1_2;
       dy *= Math.SQRT1_2;
     }
-    p.x += dx * PLAYER_SPEED + c.dragX;
-    p.y += dy * PLAYER_SPEED + c.dragY;
+    let k = 1;
+    if (p.chill > 0) {
+      p.chill--;
+      k = CHILL_SPEED;
+      if (p.chill % 6 === 0) this.particles.push({ x: p.x + (this.rng() - 0.5) * 20, y: p.y + (this.rng() - 0.5) * 16, vx: 0, vy: 0.4, life: 14, color: '#b8f0fc' });
+    }
+    p.x += (dx * PLAYER_SPEED + c.dragX) * k;
+    p.y += (dy * PLAYER_SPEED + c.dragY) * k;
     p.x = Math.max(10, Math.min(W - 10, p.x));
     p.y = Math.max(16, Math.min(H - 14, p.y));
     const bankTo = Math.max(-1, Math.min(1, dx + c.dragX * 0.5));
@@ -702,6 +724,13 @@ export class World {
     sfx.bomb();
   }
 
+  /** A cold beam has ship p: it flies slower for a while. */
+  chill(p: Player) {
+    if (!p.alive || p.invuln > 0 || p.timer > 0 || this.state !== 'play' || this.god) return;
+    if (!p.chill) sfx.shieldDown();
+    p.chill = CHILL_FRAMES;
+  }
+
   /** Hurts ship p as a bullet would: for bosses' beams and blasts. */
   hurt(p: Player) {
     if (!p.alive || p.invuln > 0 || p.timer > 0 || this.state !== 'play' || this.god) return;
@@ -808,6 +837,33 @@ export class World {
     this.enemies = this.enemies.filter((e) => !e.dead);
   }
 
+  /** Calls a shell down on (x, y): a marker, and MORTAR_FUSE frames later the blast. */
+  mark(x: number, y: number) {
+    this.marks.push({ x, y, t: 0 });
+  }
+
+  private updateMarks() {
+    for (const m of this.marks) {
+      if (++m.t < MORTAR_FUSE) continue;
+      this.blast(m.x, m.y, false, true);
+      this.debris(m.x, m.y, 8, '#8a7050');
+      for (const p of this.players) if (Math.hypot(p.x - m.x, p.y - m.y) < MORTAR_R) this.hurt(p);
+    }
+    this.marks = this.marks.filter((m) => m.t < MORTAR_FUSE);
+  }
+
+  /** A hit at x on something with guns of its own: the live gun there takes it too, and may break. */
+  private hitGun(e: Enemy, dmg: number, by: HitBy, x: number) {
+    const at = e.def.guns!;
+    // Plasma strikes the middle, so it takes the guns one after the other.
+    const i = at.findIndex(([dx], k) => e.guns![k] > 0 && (by === 'plasma' || Math.abs(x - e.x - dx) < 8));
+    if (i < 0 || (e.guns![i] -= dmg) > 0) return;
+    const [dx, dy] = at[i];
+    this.blast(e.x + dx, e.y + dy, false, false);
+    this.debris(e.x + dx, e.y + dy, 8, '#bcbcbc');
+    this.addScore(300);
+  }
+
   /** Hurts e with `by` (nothing: a bomb or a blast, which gets through everything), striking it at (x, y). */
   damage(e: Enemy, dmg: number, by?: HitBy, x = e.x, y = e.y) {
     if (e.dead) return;
@@ -821,6 +877,7 @@ export class World {
     }
     const weak = e.def.name === 'part' ? this.boss?.def.weak : e.def.weak;
     if (weak && by && by !== 'missile') dmg *= by === weak ? WEAK_BITE : DULL_BITE;
+    if (by && e.guns) this.hitGun(e, dmg, by, x);
     e.hp -= dmg;
     e.flash = 3;
     sfx.hit();

@@ -61,6 +61,12 @@ const PLACEHOLDER: Record<string, [number, number, string, 'jet' | 'box' | 'disc
   'enemies/tank': [24, 24, '#5a6a38', 'box'],
   'enemies/tank_turret': [16, 16, '#3a4a20', 'disc'],
   'enemies/bunker': [32, 32, '#888878', 'disc'],
+  'enemies/speedboat': [24, 40, '#5878a0', 'jet'],
+  'enemies/rocket_truck': [32, 32, '#6a7a40', 'box'],
+  'enemies/shield_tank': [32, 32, '#b09058', 'box'],
+  'enemies/skimmer': [24, 24, '#c8a868', 'jet'],
+  'enemies/cryo': [32, 32, '#a8d8f0', 'disc'],
+  'enemies/repair': [24, 24, '#e8e8e8', 'disc'],
   'enemies/wreck': [24, 24, '#302820', 'disc'],
   'enemies/interceptor': [24, 24, '#b09060', 'jet'],
   'enemies/bomber': [64, 64, '#a08858', 'jet'],
@@ -146,9 +152,23 @@ function placeholder(name: string): Sprite {
   return c;
 }
 
+/** Ending of a sprite's name for the same picture in a flight leader's red. */
+export const LEAD = '_lead';
+
+function leader(s: Sprite) {
+  const c = canvas(s.width, s.height);
+  const g = c.getContext('2d')!;
+  g.drawImage(s, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = 'rgba(232,40,24,0.5)';
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
 /** The sprite, or a placeholder of the right size. */
 export function spr(name: string): Sprite {
   let s = sprites.get(name);
+  if (!s && name.endsWith(LEAD)) sprites.set(name, (s = leader(spr(name.slice(0, -LEAD.length)))));
   if (!s) sprites.set(name, (s = placeholder(name)));
   return s;
 }
