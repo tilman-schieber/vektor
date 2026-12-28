@@ -78,7 +78,7 @@ const spark: EnemyDef = {
 
 /** The fastest the ball falls, and how much a vulcan round slows it. */
 const BALL_FALL = 1;
-const BALL_PUSH = 0.12;
+const BALL_PUSH = 0.2;
 
 /** An iron ball rolled at you. Vulcan rounds shove it back; back at the boss, it hits hard. */
 const ball: EnemyDef = {

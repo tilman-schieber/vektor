@@ -694,7 +694,7 @@ export const CRATER: BossDef = {
 // ---------- stage 6: the mothership ----------
 
 /** Charging: frames to a full charge, and the damage to the core (of its full health) that breaks it. */
-export const CHARGE_FRAMES = 170;
+export const CHARGE_FRAMES = 240;
 const CHARGE_BREAK = 0.07;
 const MEGA_FRAMES = 80;
 
@@ -786,7 +786,7 @@ export const MOTHERSHIP: BossDef = {
         return;
       }
       // Thrown back while it charges, the ball breaks the charge.
-      if (b.t % 420 === 200) rollBall(w, c.x, c.y + 40);
+      if (b.t % 420 === 235) rollBall(w, c.x, c.y + 40);
       if (b.t % 140 === 100) fireColour(w, WEAPONS[Math.floor(b.t / 140) % WEAPONS.length], c.x, c.y + 24);
       if (b.t % 420 === 260 && !b.aura) {
         b.charge = { t: 0, hp: c.hp };
