@@ -142,7 +142,7 @@
 
     const b = w.boss;
     // How far under a target to sit: the plasma has to get close.
-    const near = p.weapon === 'plasma' ? M.PLASMA_REACH[p.level - 1] : 300;
+    const near = p.weapon === 'plasma' ? M.PLASMA_REACH[p.level - 1] + M.PLASMA_BOSS_REACH : 300;
     if (b && b.dying < 0) {
       // The iron ball: under it, to push it back. An ice wall: under one block of it.
       const ball = w.enemies.find((e) => e.def === M.tricks.ball && !e.dead && e.y < p.y - 20);
@@ -153,7 +153,7 @@
         return { x: q.x, y: PREF_Y + 30 };
       }
       const relays = b.relays.filter((r) => !r.e.dead).map((r) => r.e);
-      if (relays.length) return { x: relays[0].x, y: Math.min(PREF_Y, relays[0].y + near * 0.8) };
+      if (relays.length) return { x: relays[0].x, y: Math.min(PREF_Y, relays[0].y + (near - M.PLASMA_BOSS_REACH) * 0.8) };
       // Hasn't got what the shield calls for: the carrier that brings it.
       const supply = b.aura && !p.owned.includes(b.aura.weapon) && w.enemies.find((e) => e.def.name === 'carrier' && e.drop === b.aura.weapon && !e.dead && e.y > 0);
       if (supply) return { x: supply.x, y: Math.min(PREF_Y, supply.y + near * 0.8) };

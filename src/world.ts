@@ -156,6 +156,8 @@ const LASER_VS_BOSS = 0.65;
 const PLASMA_VS_BOSS = 0.6;
 /** Plasma, per level: how far the first bolt reaches, and how far it jumps on. At MAX about half the screen. */
 export const PLASMA_REACH = [110, 125, 140, 155, 170];
+/** Bosses and mid-bosses draw the first bolt from this much further, so it strikes them from low on the screen too. */
+export const PLASMA_BOSS_REACH = 85;
 const PLASMA_JUMP = [50, 58, 66, 74, 82];
 /** What is left of a bolt's bite after each jump. */
 const PLASMA_FADE = 0.85;
@@ -563,7 +565,8 @@ export class World {
         const [ax, ay] = a ? auraEdge(a, ...this.auraAt(e), x, y) : [e.x, e.y];
         if (ax <= 0 || ax >= W || ay <= PLASMA_TOP || ay >= H || this.behindShield(e, x, y)) continue;
         const d = Math.hypot(ax - x, ay - y);
-        if (d >= reach) continue;
+        const drawn = n === 0 && (e.def.name === 'part' || e.def.mid) ? PLASMA_BOSS_REACH : 0;
+        if (d >= reach + drawn) continue;
         // What it can't hurt comes last, and never as a stepping stone. Ahead of the ship counts as nearer.
         const dull = !this.bites(e, 'plasma');
         if (dull && n > 0) continue;
