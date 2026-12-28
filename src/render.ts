@@ -1,5 +1,5 @@
 import { Game, MENU, MUSIC_NAMES, NAME_LEN, CARD_FRAMES, TALLY_AT } from './game';
-import { World, Player, Shot, Blast, Item, Popup, chargesFor, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES } from './world';
+import { World, PLASMA_REACH, Player, Shot, Blast, Item, Popup, chargesFor, MAX_LEVEL, MAX_MISSILES, SHIELD_REGEN, WARNING_FRAMES } from './world';
 import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW } from './enemies';
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, shieldGap } from './mid';
@@ -389,6 +389,35 @@ function drawBullets(ctx: Ctx, w: World, frame: number) {
     disc(ctx, b.x, b.y, b.r + 1, '#000');
     disc(ctx, b.x, b.y, b.r, b.big ? (blink ? '#f878f8' : '#d800cc') : blink ? '#f83800' : '#f8a000');
     disc(ctx, b.x, b.y, b.r - 1.5, WHITE);
+  }
+}
+
+/**
+ * With the plasma in hand: a faint arc as far ahead as its bolt reaches, brighter with something in
+ * reach, and brackets on what it would strike (grey if plasma can't hurt it).
+ */
+function drawReach(ctx: Ctx, w: World, p: Player, frame: number) {
+  if (!p.alive || p.timer > 0 || p.weapon !== 'plasma' || w.state !== 'play') return;
+  const lock = w.plasmaLock(p), r = PLASMA_REACH[p.level - 1], x = p.x, y = p.y - 12;
+  // Dots along the arc, evenly spaced, each with a dark rim so it reads on ice and lava alike.
+  const n = 25;
+  for (let k = 0; k < n; k++) {
+    const a = (k / (n - 1) - 0.5) * 1.9;
+    const dx = Math.round(x + Math.sin(a) * r), dy = Math.round(y - Math.cos(a) * r);
+    ctx.fillStyle = `rgba(40,0,80,${lock ? 0.75 : 0.45})`;
+    ctx.fillRect(dx - 1, dy - 1, 4, 4);
+    ctx.fillStyle = `rgba(232,190,255,${lock ? 1 : 0.75})`;
+    ctx.fillRect(dx, dy, 2, 2);
+  }
+  if (!lock) return;
+  const s = 9 + ((frame >> 3) % 2), lx = Math.round(lock.x), ly = Math.round(lock.y);
+  for (const [color, o] of [['rgba(0,0,0,0.6)', 1], [lock.dull ? '#a8a8a8' : '#e8c0fc', 0]] as const) {
+    ctx.fillStyle = color;
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1]) {
+        ctx.fillRect(lx + sx * s - (sx > 0 ? 3 : 0) + o, ly + sy * s + o, 4, 1);
+        ctx.fillRect(lx + sx * s + o, ly + sy * s - (sy > 0 ? 3 : 0) + o, 1, 4);
+      }
   }
 }
 
@@ -996,6 +1025,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
     ctx.fillStyle = q.color;
     ctx.fillRect(Math.round(q.x), Math.round(q.y), 1 + (q.life > 25 ? 1 : 0), 1 + (q.life > 25 ? 1 : 0));
   }
+  for (const p of w.players) drawReach(ctx, w, p, frame);
   for (const p of w.players) drawPlayer(ctx, p, frame);
   drawBullets(ctx, w, frame);
   if (w.boss) drawBossBeam(ctx, w.boss, frame);
