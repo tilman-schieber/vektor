@@ -1,6 +1,6 @@
 // Enemy types: hit points, score, sprite and how each one moves and shoots.
 import type { World } from './world';
-import { aimed, aimAt, fan, ring, needles } from './bullets';
+import { aimed, aimAt, fan, ring, needles, shoot, flame, canFire } from './bullets';
 import type { Aura } from './aura';
 import { sfx } from './audio';
 import { W, H } from './draw';
@@ -46,6 +46,8 @@ export interface Enemy {
   aura?: Aura;
   /** Health left in each of its guns (see EnemyDef.guns). */
   guns?: number[];
+  /** Frames left under a shield drone's cover: only a bomb hurts it. */
+  cover?: number;
   /** The flight it came in with, and whether it leads it. */
   squad?: Squad;
   lead?: boolean;
@@ -76,6 +78,8 @@ export interface EnemyDef {
   mid?: string;
   /** A shield: true if a player shot at (x, y) is stopped before it reaches the hull. */
   blocks?(e: Enemy, x: number, y: number): boolean;
+  /** What it blocks bounces back: called with where it was struck. Plasma and missiles get past. */
+  mirror?(e: Enemy, w: World, x: number, y: number): void;
   /** Only this weapon can hurt it. */
   only?: WeaponKind;
   /** This weapon bites deeper into it, the others less. */
@@ -926,7 +930,7 @@ const cryo: EnemyDef = {
 };
 
 /** What a repair drone looks after: the bigger enemies. And how much it mends a frame. */
-const MENDED = ['gunship', 'bomber', 'tank', 'bunker', 'artillery', 'destroyer', 'heli', 'cryo', 'shieldTank', 'rocketTruck'];
+const MENDED = ['gunship', 'bomber', 'tank', 'bunker', 'artillery', 'destroyer', 'heli', 'cryo', 'shieldTank', 'rocketTruck', 'sniper', 'transport', 'flameTank'];
 const MEND = 0.14;
 
 /** Repair drone: hangs over the most battered enemy near it (its link) and mends it. Harmless, but shoot it first. */
@@ -966,7 +970,204 @@ const repair: EnemyDef = {
 /** A repair drone is close enough to its patient to mend it, and there is something to mend. */
 export const mending = (e: Enemy) => !!e.link && !e.link.dead && e.link.hp < e.link.maxHp! && Math.hypot(e.link.x - e.x, e.link.y - e.y) < e.link.def.r + 34;
 
+/** A sniper's cycle: its line shows from AIM, stands still from LOCK, and the shot comes at FIRE. */
+export const SNIPER_CYCLE = 180;
+export const SNIPER_AIM = 50;
+export const SNIPER_LOCK = 95;
+export const SNIPER_FIRE = 118;
+
+/** Sniper: a rooftop nest. A red line follows the ship, stops, and a very fast shot comes down it. p[0] sets it out of step. */
+const sniper: EnemyDef = {
+  name: 'sniper',
+  sprite: 'enemies/sniper',
+  hp: 10,
+  score: 1000,
+  r: 10,
+  ground: true,
+  update(e, w) {
+    e.vx = 0;
+    e.vy = w.scroll;
+    const k = (e.t + (e.p[0] ?? 0)) % SNIPER_CYCLE;
+    if (k < SNIPER_LOCK) turn(e, aimAt(w, e.x, e.y), 0.06);
+    if (k !== SNIPER_FIRE || !canFire(w, e.x, e.y)) return;
+    for (let i = 0; i <= loopShots(w) && i < w.loop; i++) shoot(w, e.x + Math.sin(e.aim) * (12 - i * 10), e.y + Math.cos(e.aim) * (12 - i * 10), e.aim, 4.6);
+    sfx.needle();
+  },
+};
+
+/** Frames until a transport starts setting down its tanks, between one and the next, and how many it has. */
+const TRANSPORT_WAIT = 170;
+const TRANSPORT_GAP = 55;
+const TRANSPORT_LOAD = 3;
+
+/** Transport helicopter: hovers at row p[0] and sets down tanks. Shot down early, they never arrive. */
+const transport: EnemyDef = {
+  name: 'transport',
+  sprite: 'enemies/transport',
+  hp: 42,
+  score: 2500,
+  r: 19,
+  ground: false,
+  big: true,
+  update(e, w) {
+    const k = e.t - TRANSPORT_WAIT;
+    if (k > TRANSPORT_GAP * TRANSPORT_LOAD) {
+      // Empty: off home.
+      e.vy = Math.max(-1.6, e.vy - 0.03);
+      e.vx *= 0.96;
+      return;
+    }
+    e.vy = ((e.p[0] ?? 70) - e.y) * 0.03;
+    e.vx = Math.sin(e.t / 45) * 0.25;
+    if (k >= 0 && k % TRANSPORT_GAP === 0 && k / TRANSPORT_GAP < TRANSPORT_LOAD) {
+      w.spawn(tank, e.x, e.y + 8, [0, 0.3 + (k / TRANSPORT_GAP) * 0.05]).seen = true;
+      for (let i = 0; i < 8; i++) w.particles.push({ x: e.x, y: e.y + 10, vx: (w.rng() - 0.5) * 3, vy: (w.rng() - 0.5) * 2, life: 18, color: '#989898' });
+    }
+  },
+};
+
+/** Frames a lava hopper sits between leaps, and frames a leap takes. */
+const HOP_REST = 55;
+const HOP_AIR = 58;
+/** How high a lava hopper is, 0 (in the lava) to 1 (top of its leap). */
+export const hopHeight = (e: Enemy) => (e.p[0] < HOP_REST ? 0 : Math.sin(((e.p[0] - HOP_REST) / HOP_AIR) * Math.PI));
+
+/** Lava hopper: sits in the lava, then leaps over to another stretch of it, shedding fire. p[0] counts through rest and leap, p[1], p[2] its speed in the air. */
+const lavaHopper: EnemyDef = {
+  name: 'lavaHopper',
+  sprite: 'enemies/lava_hopper',
+  hp: 10,
+  score: 900,
+  r: 10,
+  ground: true,
+  sinks: true,
+  update(e, w) {
+    e.vx = 0;
+    e.vy = w.scroll;
+    e.p[0] = (e.p[0] ?? 0) + 1;
+    if (e.y < 12) return void (e.p[0] = Math.min(e.p[0], HOP_REST - 20));
+    if (e.p[0] === HOP_REST) {
+      // Where to: of the lava it can reach, the spot nearest the ship's column that isn't where it is.
+      const ship = w.target(e.x, e.y);
+      let to: [number, number] | null = null, best = Infinity;
+      for (const dy of [0, 30, 60])
+        for (let x = 12; x < W - 8; x += 8) {
+          // The ground scrolls on by while it is in the air.
+          if (Math.abs(x - e.x) < 30 || Math.abs(x - e.x) > 150 || w.terrain.levelAt(x, e.y + dy, w.dist) !== 0) continue;
+          const rank = Math.abs(x - ship.x) + dy * 0.3;
+          if (rank < best) (best = rank), (to = [x, e.y + dy]);
+        }
+      if (!to) return void (e.p[0] = 0);
+      e.p[1] = (to[0] - e.x) / HOP_AIR;
+      e.p[2] = (to[1] - e.y) / HOP_AIR;
+      w.debris(e.x, e.y, 8, '#f85800');
+    }
+    if (e.p[0] < HOP_REST) return;
+    e.vx = e.p[1];
+    e.vy += e.p[2];
+    if (e.p[0] % 12 === 0 && canFire(w, e.x, e.y)) {
+      shoot(w, e.x, e.y, (w.rng() - 0.5) * 0.5, 1.2);
+      w.bullets[w.bullets.length - 1].life = 90;
+    }
+    if (e.p[0] >= HOP_REST + HOP_AIR) {
+      e.p[0] = 0;
+      w.debris(e.x, e.y, 8, '#f85800');
+      if (loopShots(w)) ring(w, e.x, e.y, 6, 1.1, e.t / 9);
+    }
+  },
+};
+
+/** Flame tank: rolls down on you and sprays wide bursts of fire that don't reach far. It turns slowly. */
+const flameTank: EnemyDef = {
+  name: 'flameTank',
+  sprite: 'enemies/flame_tank',
+  hp: 17,
+  score: 1400,
+  r: 12,
+  ground: true,
+  update(e, w) {
+    const p = w.target(e.x, e.y), k = e.t % 150;
+    // Not from right underneath: there would be no getting out of it. p[0] holds that for the burst.
+    if (k === 45) e.p[0] = Math.hypot(p.x - e.x, p.y - e.y) > 70 && e.y < H * 0.6 ? 1 : 0;
+    const firing = !!e.p[0] && k >= 70 && k < 102;
+    e.vx = firing ? 0 : Math.max(-0.35, Math.min(0.35, (p.x - e.x) * 0.02));
+    e.vy = w.scroll + (firing ? 0 : 0.3);
+    turn(e, aimAt(w, e.x, e.y), firing ? 0.008 : 0.03);
+    const x = e.x + Math.sin(e.aim) * 14, y = e.y + Math.cos(e.aim) * 14;
+    // A pilot flame shows before it lets go.
+    if (e.p[0] && k > 45 && k < 70 && k % 3 === 0) w.particles.push({ x, y, vx: Math.sin(e.aim) * 0.6, vy: Math.cos(e.aim) * 0.6, life: 10, color: '#f8d838' });
+    if (firing && k % 6 === 0) {
+      const from = w.bullets.length;
+      for (const off of [-0.22, 0.22]) flame(w, x, y, e.aim + off);
+      for (const b of w.bullets.slice(from)) b.life! -= 6;
+    }
+  },
+};
+
+/** How far a shield drone's cover reaches, and what it won't cover. */
+export const COVER_R = 58;
+const UNCOVERED = ['part', 'groundPart', 'shieldDrone', 'mirror', 'mine', 'asteroid', 'rocket', 'carrier', 'repair'];
+
+/** Shield drone: whatever is near it can't be hurt while it lives. Itself it can. It keeps close to its link. */
+const shieldDrone: EnemyDef = {
+  name: 'shieldDrone',
+  sprite: 'enemies/shield_drone',
+  hp: 12,
+  score: 1200,
+  r: 9,
+  ground: false,
+  update(e, w) {
+    const near = w.enemies.filter((o) => !o.dead && o.def.sprite && !o.def.mid && !UNCOVERED.includes(o.def.name));
+    for (const o of near) if (Math.hypot(o.x - e.x, o.y - e.y) < COVER_R) o.cover = 2;
+    if (!e.link || e.link.dead || e.link.y > H * 0.55) e.link = near.filter((o) => o.y > -20 && o.y < H * 0.5).sort((a, b) => b.hp - a.hp)[0];
+    if (e.t > 620) {
+      e.vy = Math.max(-2, e.vy - 0.04);
+      return;
+    }
+    const o = e.link;
+    const tx = o ? o.x + (o.x < W / 2 ? 1 : -1) * 32 : W / 2 + Math.sin(e.t / 50) * 60, ty = o ? Math.max(30, o.y) : 70;
+    e.vx += (Math.max(-1.5, Math.min(1.5, (tx - e.x) * 0.05)) - e.vx) * 0.1;
+    e.vy += (Math.max(-1.5, Math.min(1.5, (ty - e.y) * 0.05)) - e.vy) * 0.1;
+  },
+};
+
+/**
+ * Mirror probe: a curved mirror turns slowly round it and throws back what strikes it. Lightning and
+ * missiles get past; everything else has to wait until its back is turned. p[1]: frames until it can
+ * throw the next one back.
+ */
+const mirror: EnemyDef = {
+  name: 'mirror',
+  sprite: 'enemies/mirror',
+  hp: 18,
+  score: 1500,
+  r: 10,
+  ground: false,
+  blocks(e, x, y) {
+    const dx = x - e.x, dy = y - e.y, sin = Math.sin(e.aim), cos = Math.cos(e.aim);
+    const ahead = dx * sin + dy * cos;
+    return ahead > 5 && ahead < 18 && Math.abs(dx * cos - dy * sin) < 14;
+  },
+  mirror(e, w, x, y) {
+    if ((e.p[1] ?? 0) > 0 || !canFire(w, x, y)) return;
+    e.p[1] = 14;
+    shoot(w, x, y + 2, e.aim + (w.rng() - 0.5) * 0.7, 1.9);
+    sfx.deflect();
+  },
+  update(e, w) {
+    if (e.t === 0) e.aim = e.p[2] ?? 0;
+    e.aim += 0.014;
+    e.p[1] = Math.max(0, (e.p[1] ?? 0) - 1);
+    if (e.t < 520) {
+      e.vy = ((e.p[0] ?? 80) - e.y) * 0.03;
+      e.vx = Math.sin(e.t / 70) * 0.5;
+    } else e.vy = Math.min(1.4, e.vy + 0.02);
+    if (e.y > 10 && e.t % 130 === 90) aimed(w, e.x, e.y, 2 + loopShots(w), 0.3, 1.9);
+  },
+};
+
 export const ENEMIES = {
+  sniper, transport, lavaHopper, flameTank, shieldDrone, mirror,
   speedboat, seaMine, rocketTruck, shieldTank, skimmer, cryo, repair,
   fighter, gunship, carrier, tank, bunker, interceptor, bomber, artillery, destroyer, drone, heli, popup, trainEngine, trainCar, lavaboat, magmaTurret, silo, rocket, part, groundPart,
   asteroidBig, asteroidMid, asteroidSmall, satellite, mine, stealth, gravity, raider, hangar,

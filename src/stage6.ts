@@ -1,7 +1,7 @@
 // Stage 6: up out of the atmosphere into orbit. Open space with nebulae and a gas giant far off
 // (drawn behind, see drawSpace), a field of drifting asteroids, the defence ring with its laser
 // fences, and the station, where the mothership waits.
-import { Stage, Wave, cargo, scramble, swarm, hatch, both } from './stage';
+import { Stage, Wave, wing, flight, gun, cargo, scramble, swarm, hatch, both } from './stage';
 import { shieldFrigate } from './mid';
 import type { World } from './world';
 import { ENEMIES } from './enemies';
@@ -25,21 +25,24 @@ function profile(_seed: number, x: number, j: number) {
 }
 
 type Run = (w: World) => void;
-const { raider, asteroidBig, asteroidMid, mine, stealth, gravity, satellite, hangar } = ENEMIES;
+const { raider, asteroidBig, asteroidMid, mine, stealth, gravity, satellite, hangar, shieldDrone, mirror } = ENEMIES;
 
 /** n raiders diving one after another down column x. */
 const dive = (x: number, n = 5, gap = 12): Run => (w) => {
-  for (let k = 0; k < n; k++) w.after(k * gap, () => w.spawn(raider, x, -12, [0, 0, k * 4]));
+  const s = flight();
+  for (let k = 0; k < n; k++) w.after(k * gap, () => wing(w, s, k, x, -12, [0, 0, k * 4], raider));
 };
 
 /** A line of raiders sweeping in from one side at height y. */
 const sweep = (fromLeft: boolean, y: number, n = 6): Run => (w) => {
-  for (let k = 0; k < n; k++) w.after(k * 10, () => w.spawn(raider, fromLeft ? -12 : W + 12, y, [1, y, k * 3]));
+  const s = flight();
+  for (let k = 0; k < n; k++) w.after(k * 10, () => wing(w, s, k, fromLeft ? -12 : W + 12, y, [1, y, k * 3], raider));
 };
 
 /** A V of raiders that dive to row `turn` and climb away again. */
 const swoop = (cx: number, turn: number): Run => (w) => {
-  [0, -18, 18, -36, 36].forEach((dx, k) => w.after(k * 6, () => w.spawn(raider, cx + dx, -12, [2, turn, k * 5])));
+  const s = flight();
+  [0, -18, 18, -36, 36].forEach((dx, k) => w.after(k * 6, () => wing(w, s, k, cx + dx, -12, [2, turn, k * 5], raider)));
 };
 
 /** An asteroid of size big or mid drifting in at column x, with sideways drift vx. */
@@ -52,6 +55,12 @@ const shower = (n: number, seed: number): Run => (w) => {
     w.after(k * 16, () => w.spawn(asteroidMid, x, -16, [((k % 3) - 1) * 0.3, 0.9 + (k % 2) * 0.3]));
   }
 };
+
+/** A shield drone, a little after what it is to cover. */
+const guard = (x = W / 2, delay = 40): Run => (w) => w.after(delay, () => w.spawn(shieldDrone, x, -14));
+
+/** Mirror probes at these columns, their mirrors turned different ways. */
+const mirrors = (...xs: number[]): Run => (w) => xs.forEach((x, k) => void w.spawn(mirror, x, -18, [70 + k * 30, 0, k * 2]));
 
 const mines = (...xs: number[]): Run => (w) => xs.forEach((x, k) => w.after(k * 10, () => w.spawn(mine, x, -10, [])));
 
@@ -87,17 +96,17 @@ const WAVES: Wave[] = [
   { at: 600, run: swarm(120) },
   { at: 720, run: both(cargo(60, 'missile'), sweep(false, 70)) },
   { at: 820, run: mines(40, 120, 200) },
-  { at: 920, run: well(120) },
+  { at: 920, run: both(well(120), guard(60)) },
   { at: 1020, run: both(swoop(70, 150), swoop(170, 150)) },
   // The debris field.
   { at: 1120, run: rock(70) },
   { at: 1180, run: rock(180, true, -0.2) },
   { at: 1260, run: shower(5, 1) },
-  { at: 1360, run: both(dive(40, 4), dive(200, 4)) },
+  { at: 1360, run: both(dive(40, 4), mirrors(170)) },
   { at: 1440, run: both(rock(120, true, 0, 0.6), mines(30, 210)) },
   { at: 1540, run: cargo(160, 'laser') },
   { at: 1620, run: shower(7, 2) },
-  { at: 1720, run: scramble(3) },
+  { at: 1720, run: mirrors(70, 170) },
   { at: 1800, run: both(well(60, 70), rock(190, false, -0.3)) },
   { at: 1920, run: both(cloak(50), cloak(190)) },
   { at: 2020, run: both(rock(40, true, 0.3), rock(200, true, -0.3)) },
@@ -107,9 +116,9 @@ const WAVES: Wave[] = [
   // The defence ring.
   { at: 2920, run: fence(120, 90, 0, 0.006) },
   { at: 3020, run: cargo(160, 'bomb') },
-  { at: 3100, run: both(mines(60, 180), well(120, 70)) },
+  { at: 3100, run: both(mines(60, 180), well(120, 70), guard(180)) },
   { at: 3200, run: fence(120, 60, 1.5, 0.016) },
-  { at: 3300, run: scramble(4, 60) },
+  { at: 3300, run: both(mirrors(120), scramble(3, 60)) },
   // The station.
   { at: 3480, run: hangars(80, 160) },
   { at: 3560, run: dive(120, 6, 10) },
@@ -119,11 +128,11 @@ const WAVES: Wave[] = [
   { at: 3900, run: both(cloak(60, 80), cloak(180, 80)) },
   { at: 3980, run: well(120, 70) },
   { at: 4080, run: hatch(90, 150) },
-  { at: 4160, run: both(swoop(80, 160), swoop(160, 160)) },
+  { at: 4160, run: both(gun(120, 80), guard()) },
   { at: 4260, run: hangars(70, 170) },
   { at: 4360, run: both(fence(120, 70, 0.3, 0.01), mines(40, 200)) },
   { at: 4460, run: cargo(120, 'bomb') },
-  { at: 4560, run: scramble(5, 50) },
+  { at: 4560, run: both(mirrors(120), scramble(3, 50)) },
 ];
 
 export const STAGE6: Stage = {

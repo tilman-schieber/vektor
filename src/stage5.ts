@@ -1,6 +1,6 @@
 // Stage 5: the volcano. Over the basalt fields and their lava lake, along the lava rivers, across
 // the ash plains and into the crater, where the fortress sits.
-import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, tanks, scramble, heavy, swarm, chopper, loops, cross, both } from './stage';
+import { Stage, Wave, dive, sweep, swoop, gun, shielded, cargo, scramble, heavy, swarm, chopper, loops, cross, flamers, plated, both } from './stage';
 import { serpent } from './mid';
 import { COLS, TILE, noise } from './terrain';
 import { CRATER } from './boss';
@@ -45,13 +45,18 @@ function profile(seed: number, x: number, j: number) {
   return n > 0.55 ? Level.Ash : Level.Fortress;
 }
 
-const { lavaboat, magmaTurret, silo } = ENEMIES;
+const { lavaboat, magmaTurret, silo, lavaHopper } = ENEMIES;
 
 /** The screen x of river k where it enters at the top. */
 const riverX = (w: World, k: number, ahead = 30) => river[k]((w.dist + H + ahead) / TILE) * TILE;
 
 /** A lava boat coming down river k. */
 const boat = (k: number) => (w: World) => void w.spawn(lavaboat, riverX(w, k, 22), -22, [0.2, 0]);
+
+/** Lava hoppers coming up in river k, one after another. */
+const hoppers = (k: number, n = 1) => (w: World) => {
+  for (let i = 0; i < n; i++) w.after(i * 70, () => void w.spawn(lavaHopper, riverX(w, k, 14), -14, [0]));
+};
 
 /** Magma turrets in the lava: in river k (one after another), or in the lake when k is -1. */
 const magma = (k: number, n = 2) => (w: World) => {
@@ -81,29 +86,29 @@ const WAVES: Wave[] = [
   { at: 820, run: scramble(3) },
   // The lava rivers.
   { at: 960, run: both(boat(0), boat(1)) },
-  { at: 1060, run: magma(0, 3) },
+  { at: 1060, run: both(hoppers(0, 2), magma(1, 1)) },
   { at: 1140, run: cargo(120, 'missile') },
-  { at: 1220, run: both(magma(1, 2), cross(2)) },
+  { at: 1220, run: both(hoppers(1), magma(0, 1), cross(2)) },
   { at: 1340, run: both(boat(0), silos(120)) },
-  { at: 1460, run: swarm(120, 8) },
+  { at: 1460, run: both(hoppers(1, 2), dive(120, 4)) },
   { at: 1560, run: both(boat(1), magma(0, 2)) },
   { at: 1660, run: heavy(120, 'bomb') },
   // The ash plains.
   { at: 2280, run: silos(60, 180) },
-  { at: 2380, run: scramble(4, 60) },
+  { at: 2380, run: flamers(70, 170) },
   { at: 2480, run: cargo(80, 'laser') },
   { at: 2560, run: both(heavy(70), heavy(170)) },
   { at: 2700, run: both(silos(40, 120, 200), swoop(120, 160)) },
-  { at: 2840, run: loops(180, 5, 110) },
+  { at: 2840, run: both(loops(180, 5, 110), flamers(80)) },
   { at: 2960, run: both(shielded('plasma', 60, 60), gun(180, 90)) },
-  { at: 3120, run: both(tanks(-12, 4, 0.6, 0, 90), chopper(200, 70)) },
+  { at: 3120, run: both(flamers(60, 150), chopper(200, 70)) },
   { at: 3260, run: swarm(80, 8) },
   { at: 3300, run: swarm(160, 8) },
   // The crater fortress.
   { at: 3440, run: cargo(160, 'plasma') },
   { at: 3520, run: silos(40, 120, 200) },
-  { at: 3660, run: both(heavy(120), scramble(3)) },
-  { at: 3800, run: both(silos(60, 180), cross(3)) },
+  { at: 3660, run: both(heavy(120), flamers(50, 190)) },
+  { at: 3800, run: both(silos(60, 180), plated(120)) },
   { at: 3940, run: cargo(100, 'missile') },
   { at: 4040, run: both(chopper(40, 80), chopper(200, 110), dive(120, 5)) },
   { at: 4180, run: both(shielded('laser', 70, 70), shielded('vulcan', 170, 70)) },
