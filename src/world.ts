@@ -931,10 +931,9 @@ export class World {
       if (b.x < -8 || b.x > W + 8 || b.y < -8 || b.y > H + 8) b.dead = true;
       if (b.life !== undefined && b.t >= b.life) b.dead = true;
       for (const e of covers) {
-        if (b.dead || e.dead || Math.hypot(b.x - e.x, b.y - e.y) > e.def.r + b.r) continue;
+        if (b.dead || Math.hypot(b.x - e.x, b.y - e.y) > e.def.r + b.r) continue;
         b.dead = true;
         e.flash = 2;
-        if (--e.hp <= 0) this.kill(e);
       }
       if (b.burst !== undefined && b.t >= b.burst && !b.dead) {
         b.dead = true;

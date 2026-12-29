@@ -3,9 +3,9 @@ import { World, PLASMA_REACH, Player, Shot, Blast, Item, Popup, chargesFor, MAX_
 import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW, SEAMINE_FUSE, SEAMINE_BLINK, CRYO_CYCLE, CRYO_AIM, CRYO_FIRE, CRYO_STOP, mending, SNIPER_CYCLE, SNIPER_AIM, SNIPER_LOCK, SNIPER_FIRE, hopHeight, COVER_R } from './enemies';
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, SHIELD_BACK, shieldGap, shieldOff } from './mid';
-import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES, LANE_HALF, LAVA_REACH, MOVE_TELL } from './boss';
+import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES, LANE_HALF, LAVA_REACH, MOVE_TELL, WAVE_WAIT, shelterAngle } from './boss';
 import { Aura } from './aura';
-import { TRICKS, SPARK_LIFE, FLOE_LIFE } from './tricks';
+import { TRICKS, SPARK_LIFE } from './tricks';
 import { STAGES } from './stages';
 import { Terrain, TILE } from './terrain';
 import { MAX_SCORES } from './scores';
@@ -700,13 +700,13 @@ function drawTrick(ctx: Ctx, e: Enemy, w: World, frame: number) {
       return true;
     }
     case TRICKS.floe: {
-      // Comes up, floats, and sinks again; cracks show as it wears.
-      const k = Math.min(1, e.t / 40, (FLOE_LIFE - e.t) / 30), left = e.hp / (e.maxHp ?? e.hp);
+      // Comes up out of the water.
+      const k = Math.min(1, e.t / 40);
       const shape = (r: number, dy: number, c: string) => {
         ctx.fillStyle = c;
         ctx.beginPath();
         for (let i = 0; i < 9; i++) {
-          const a = (i / 9) * Math.PI * 2, d = r * k * (0.86 + (hash(i * 31 + Math.round(e.maxHp ?? 0)) % 100) / 480);
+          const a = (i / 9) * Math.PI * 2, d = r * k * (0.86 + (hash(i * 31 + Math.round(e.x)) % 100) / 480);
           ctx.lineTo(Math.round(x + Math.cos(a) * d * 1.15), Math.round(y + dy + Math.sin(a) * d));
         }
         ctx.fill();
@@ -715,11 +715,6 @@ function drawTrick(ctx: Ctx, e: Enemy, w: World, frame: number) {
       shape(19, 2, '#4888c8');
       shape(18, 0, e.flash ? WHITE : '#b8e0f8');
       shape(12, -2, '#e8f8fc');
-      ctx.fillStyle = '#3870a8';
-      for (let i = 0; i < Math.round((1 - left) * 5); i++) {
-        const a = i * 2.4 + 0.6;
-        for (let d = 3; d < 16 * k; d += 1.5) ctx.fillRect(Math.round(x + Math.cos(a + Math.sin(d) * 0.12) * d), Math.round(y + Math.sin(a + Math.sin(d) * 0.12) * d), 1, 1);
-      }
       return true;
     }
     case TRICKS.relay: {
@@ -777,6 +772,50 @@ function drawLane(ctx: Ctx, lane: { x: number; hit: number }, frame: number) {
     ctx.fillRect(x - k - 2, y + 14 - k, 3, 5);
     ctx.fillRect(x + k - 1, y + 14 - k, 3, 5);
   }
+}
+
+/** Before a shock wave everything turns red, more and more, except behind the floes. */
+function drawDanger(ctx: Ctx, b: Boss, w: World, frame: number) {
+  const x = b.coreX, y = b.coreY, k = 1 - b.wave!.wait / WAVE_WAIT;
+  ctx.save();
+  ctx.fillStyle = `rgba(248,24,16,${0.12 + k * 0.3 + (frame % 16 < 8 ? 0.08 : 0)})`;
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  for (const e of w.enemies) {
+    if (e.def !== TRICKS.floe || e.dead) continue;
+    const a = Math.atan2(e.x - x, e.y - y), half = shelterAngle(b, e), d = Math.hypot(e.x - x, e.y - y);
+    const at = (ang: number, far: number) => ctx.lineTo(x + Math.sin(ang) * far, y + Math.cos(ang) * far);
+    ctx.moveTo(x + Math.sin(a - half) * d, y + Math.cos(a - half) * d);
+    at(a - half, 400);
+    at(a + half, 400);
+    at(a + half, d);
+    ctx.closePath();
+  }
+  ctx.fill('evenodd');
+  ctx.restore();
+}
+
+/** The shock wave: light gathering in the core, then a ring that sweeps the screen. */
+function drawWave(ctx: Ctx, b: Boss, frame: number) {
+  const { wait, r } = b.wave!, x = b.coreX, y = b.coreY;
+  ctx.save();
+  if (wait > 0) {
+    const k = 1 - wait / WAVE_WAIT;
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785 + frame / 14, d = 50 * (1 - ((frame * 2 + i * 7) % 50) / 50);
+      disc(ctx, x + Math.cos(a) * d, y + Math.sin(a) * d, 1.5, '#a8f0f8');
+    }
+    disc(ctx, x, y, 4 + k * 14 + (frame % 3), 'rgba(120,220,252,0.6)');
+    disc(ctx, x, y, 2 + k * 9, WHITE);
+  } else
+    for (const [back, width, color] of [[14, 16, 'rgba(60,150,252,0.3)'], [6, 9, 'rgba(140,220,252,0.6)'], [0, 4, WHITE]] as [number, number, string][]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(1, r - back), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  ctx.restore();
 }
 
 /** Lava along both edges: a glow that blinks before it rises, then a bubbling flood with a bright rim. */
@@ -1181,6 +1220,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   for (const e of w.enemies) if (e.def.ground && e.def.sprite) drawGroundEnemy(ctx, e, w, frame);
   for (const it of w.items) if (it.kind === 'medal') drawItem(ctx, it, frame);
   if (w.boss) drawBossGround(ctx, w.boss, frame);
+  if (w.boss?.wave) drawDanger(ctx, w.boss, w, frame);
   drawMarks(ctx, w, frame);
   if (w.boss?.def.ground) drawBoss(ctx, w.boss, frame);
   for (const b of w.blasts) if (b.ground) drawBlast(ctx, b);
@@ -1242,6 +1282,7 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   for (const p of w.players) drawPlayer(ctx, p, frame);
   drawBullets(ctx, w, frame);
   if (w.boss) drawBossBeam(ctx, w.boss, frame);
+  if (w.boss?.wave) drawWave(ctx, w.boss, frame);
   if (w.terrain.ground.ash) drawAsh(ctx, frame);
   for (const pu of w.popups) if (pu.boxes) drawCharges(ctx, pu, frame);
   for (const pu of w.popups) drawTextShadow(ctx, pu.text, Math.round(pu.x - textWidth(pu.text) / 2), Math.round(pu.y), pu.t % 4 < 2 ? WHITE : GOLD);

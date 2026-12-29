@@ -152,11 +152,12 @@
         const q = ice.reduce((a, e) => (Math.abs(e.x - p.x) < Math.abs(a.x - p.x) ? e : a));
         return { x: q.x, y: PREF_Y + 30 };
       }
-      // A blizzard on the way: under the nearest floe.
+      // A shock wave on the way: behind the nearest floe.
       const floes = w.enemies.filter((e) => e.def === M.tricks.floe && !e.dead);
       if (floes.length) {
         const q = floes.reduce((a, e) => (Math.abs(e.x - p.x) < Math.abs(a.x - p.x) ? e : a));
-        return { x: q.x + (q.x - b.x) * 0.12, y: q.y + 26 };
+        const dx = q.x - b.coreX, dy = q.y - b.coreY, d = Math.hypot(dx, dy);
+        return { x: q.x + (dx / d) * 30, y: q.y + (dy / d) * 30 };
       }
       const relays = b.relays.filter((r) => !r.e.dead).map((r) => r.e);
       if (relays.length) return { x: relays[0].x, y: Math.min(PREF_Y, relays[0].y + (near - M.PLASMA_BOSS_REACH) * 0.8) };
@@ -238,6 +239,15 @@
           const l = lane.x - half > 14 ? x - lane.x + half : 999, r = lane.x + half < W - 14 ? lane.x + half - x : 999;
           return 30 + Math.min(l, r) * 0.5;
         });
+      // A shock wave, everywhere but behind the floes.
+      if (b.wave) {
+        const { wait, r } = b.wave;
+        out.push((x, y, t) => {
+          const at = wait + (Math.hypot(x - b.coreX, y - b.coreY) - r) / M.boss.WAVE_SPEED;
+          if (at < -3 || M.boss.sheltered(b, w, x, y)) return 0;
+          return Math.abs(t - at) <= 3 ? 1000 : wait < 90 ? 20 : 0;
+        });
+      }
       // Lava at the edges, from when they start to glow.
       if (b.lavaWarn || b.lava > 0) out.push((x) => (Math.min(x, W - x) > M.boss.LAVA_REACH + 5 ? 0 : Math.min(x, W - x) < b.lava + 2 ? 1000 : 40));
     }
@@ -440,6 +450,7 @@
     const b = w.boss;
     if (b?.mega > 0) return { type: 'hazard', kind: 'mega', src: 'boss' };
     if (b?.beam) return { type: 'hazard', kind: 'beam', src: 'boss' };
+    if (b?.wave?.r) return { type: 'hazard', kind: 'wave', src: 'boss wave' };
     if (b?.lane) return { type: 'hazard', kind: 'lane', src: 'boss lane' };
     if (b?.lava > 8) return { type: 'hazard', kind: 'lava', src: 'boss lava' };
     if (run.marks?.some((m) => m.t >= M.MORTAR_FUSE - 1)) return { type: 'hazard', kind: 'mortar', src: b ? 'boss' : 'rocketTruck' };

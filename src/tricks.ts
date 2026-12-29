@@ -163,22 +163,17 @@ const car: EnemyDef = {
   },
 };
 
-/** Frames a floe drifts before it sinks. */
-export const FLOE_LIFE = 260;
-
-/** An ice floe: enemy shots break on it, and break it in the end. Yours pass over. */
+/** An ice floe: shelter from the battleship's shock wave, and from its shots. Yours pass over. The wave breaks it in the end. */
 const floe: EnemyDef = {
   name: 'floe',
   sprite: '',
-  hp: 12,
+  hp: 1,
   score: 0,
   r: 17,
   ground: true,
   sinks: true,
   shelters: true,
-  update(e) {
-    if (e.t >= FLOE_LIFE) e.dead = true;
-  },
+  update() {},
   onDeath(e, w) {
     w.debris(e.x, e.y, 14, '#c8ecfc');
   },
@@ -199,8 +194,7 @@ export function throwCar(w: World, x: number, y: number) {
 /** Three floes across the lower half. */
 export function layFloes(w: World) {
   for (let k = 0; k < 3; k++) {
-    const e = w.spawn(floe, 45 + k * 75 + (w.rng() - 0.5) * 24, 226 + (w.rng() - 0.5) * 24);
-    e.vx = (w.rng() - 0.5) * 0.3;
+    const e = w.spawn(floe, 45 + k * 75 + (w.rng() - 0.5) * 24, 242 + (w.rng() - 0.5) * 14);
     // Nothing of the player's hits it or homes in on it.
     e.hidden = true;
   }
