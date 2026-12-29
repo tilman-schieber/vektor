@@ -3,9 +3,9 @@ import { World, PLASMA_REACH, Player, Shot, Blast, Item, Popup, chargesFor, MAX_
 import { Enemy, ItemKind, WeaponKind, WEAPONS, DESTROYER_GUNS, LAVABOAT_GUN, popupOpen, magmaRise, siloOpen, hangarOpen, GRAVITY_R, STEALTH_SHOW, SEAMINE_FUSE, SEAMINE_BLINK, CRYO_CYCLE, CRYO_AIM, CRYO_FIRE, CRYO_STOP, mending, SNIPER_CYCLE, SNIPER_AIM, SNIPER_LOCK, SNIPER_FIRE, hopHeight, COVER_R } from './enemies';
 import { aimAt } from './bullets';
 import { SUB_CYCLE, SUB_UP, SUB_DOWN, ICEBREAKER_GUNS, CHOPPER_HUB, SHIELD_R, SHIELD_GAP, SHIELD_BACK, shieldGap, shieldOff } from './mid';
-import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES } from './boss';
+import { Boss, walkerHead, LIGHT_SPREAD, BEAM_AIM, BEAM_LOCK, CHARGE_FRAMES, LANE_HALF, LAVA_REACH, MOVE_TELL } from './boss';
 import { Aura } from './aura';
-import { TRICKS, SPARK_LIFE } from './tricks';
+import { TRICKS, SPARK_LIFE, FLOE_LIFE } from './tricks';
 import { STAGES } from './stages';
 import { Terrain, TILE } from './terrain';
 import { MAX_SCORES } from './scores';
@@ -675,6 +675,53 @@ function drawTrick(ctx: Ctx, e: Enemy, w: World, frame: number) {
       }
       return true;
     }
+    case TRICKS.car: {
+      // A wrecked car tumbling through the air, bigger and higher halfway.
+      const h = Math.sin(Math.min(1, e.t / MORTAR_FUSE) * Math.PI), k = 1 + h * 0.5;
+      const paint = ['#d8a020', '#3878c0', '#b03028', '#c8c8d0'][hash(Math.round(e.p[2])) % 4];
+      ctx.globalAlpha = 0.35;
+      disc(ctx, x + 4 + h * 8, y + 6 + h * 22, 8, '#000');
+      ctx.globalAlpha = 1;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(e.aim);
+      ctx.scale(k, k);
+      const box = (c: string, bx: number, by: number, bw: number, bh: number) => ((ctx.fillStyle = c), ctx.fillRect(bx, by, bw, bh));
+      box('#000', -6, -10, 12, 20);
+      for (const [wx, wy] of [[-7, -7], [5, -7], [-7, 4], [5, 4]]) box('#181818', wx, wy, 2, 4);
+      box(e.flash ? WHITE : paint, -5, -9, 10, 18);
+      box('#202830', -4, -4, 8, 3);
+      box('#202830', -4, 4, 8, 2);
+      box('#fcf0b0', -4, -9, 2, 1);
+      box('#fcf0b0', 2, -9, 2, 1);
+      box('#282828', -2, 0, 5, 3);
+      ctx.restore();
+      if (frame % 3 === 0) disc(ctx, x, y - 4, 2, '#f87800');
+      return true;
+    }
+    case TRICKS.floe: {
+      // Comes up, floats, and sinks again; cracks show as it wears.
+      const k = Math.min(1, e.t / 40, (FLOE_LIFE - e.t) / 30), left = e.hp / (e.maxHp ?? e.hp);
+      const shape = (r: number, dy: number, c: string) => {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * Math.PI * 2, d = r * k * (0.86 + (hash(i * 31 + Math.round(e.maxHp ?? 0)) % 100) / 480);
+          ctx.lineTo(Math.round(x + Math.cos(a) * d * 1.15), Math.round(y + dy + Math.sin(a) * d));
+        }
+        ctx.fill();
+      };
+      shape(21, 3, 'rgba(8,24,88,0.55)');
+      shape(19, 2, '#4888c8');
+      shape(18, 0, e.flash ? WHITE : '#b8e0f8');
+      shape(12, -2, '#e8f8fc');
+      ctx.fillStyle = '#3870a8';
+      for (let i = 0; i < Math.round((1 - left) * 5); i++) {
+        const a = i * 2.4 + 0.6;
+        for (let d = 3; d < 16 * k; d += 1.5) ctx.fillRect(Math.round(x + Math.cos(a + Math.sin(d) * 0.12) * d), Math.round(y + Math.sin(a + Math.sin(d) * 0.12) * d), 1, 1);
+      }
+      return true;
+    }
     case TRICKS.relay: {
       // A pylon with a live wire to the core.
       const b = w.boss;
@@ -700,6 +747,8 @@ function drawTrick(ctx: Ctx, e: Enemy, w: World, frame: number) {
 /** A boss's searchlight and mortar markers, on the ground. */
 function drawBossGround(ctx: Ctx, b: Boss, frame: number) {
   if (b.dying >= 0) return;
+  if (b.lavaWarn || b.lava > 0) drawLava(ctx, b, frame);
+  if (b.lane) drawLane(ctx, b.lane, frame);
   if (b.light !== null) {
     const [x, y] = walkerHead(b);
     const len = H * 1.3, caught = b.spotted > 0;
@@ -713,6 +762,77 @@ function drawBossGround(ctx: Ctx, b: Boss, frame: number) {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+  }
+}
+
+/** The lane a boss is about to charge down: red, with arrows running along it, blinking faster at the end. */
+function drawLane(ctx: Ctx, lane: { x: number; hit: number }, frame: number) {
+  const x = Math.round(lane.x), on = (frame >> (lane.hit < 25 ? 1 : 3)) % 2 === 0;
+  ctx.fillStyle = on ? 'rgba(248,40,24,0.34)' : 'rgba(248,40,24,0.18)';
+  ctx.fillRect(x - LANE_HALF, 0, LANE_HALF * 2, H);
+  ctx.fillStyle = on ? RED : '#f8a000';
+  ctx.fillRect(x - LANE_HALF, 0, 2, H);
+  ctx.fillRect(x + LANE_HALF - 2, 0, 2, H);
+  for (let y = ((frame * 3) % 48) - 48; y < H; y += 48) for (let k = 0; k < 14; k++) {
+    ctx.fillRect(x - k - 2, y + 14 - k, 3, 5);
+    ctx.fillRect(x + k - 1, y + 14 - k, 3, 5);
+  }
+}
+
+/** Lava along both edges: a glow that blinks before it rises, then a bubbling flood with a bright rim. */
+function drawLava(ctx: Ctx, b: Boss, frame: number) {
+  for (const right of [false, true]) {
+    if (b.lavaWarn) {
+      const on = (frame >> 3) % 2 === 0;
+      ctx.fillStyle = on ? 'rgba(248,96,16,0.42)' : 'rgba(248,96,16,0.2)';
+      ctx.fillRect(right ? W - LAVA_REACH : 0, 0, LAVA_REACH, H);
+      ctx.fillStyle = on ? '#f8d838' : '#f85808';
+      for (let y = frame % 12; y < H; y += 12) ctx.fillRect(right ? W - LAVA_REACH : LAVA_REACH - 2, y - 6, 2, 6);
+      continue;
+    }
+    for (let y = 0; y < H; y += 2) {
+      const wd = Math.max(0, Math.round(b.lava + Math.sin(y / 11 + frame / 14) * 2 + Math.sin(y / 5 - frame / 9)));
+      const row = (c: string, w0: number) => ((ctx.fillStyle = c), ctx.fillRect(right ? W - w0 : 0, y, w0, 2));
+      row('#fce070', wd);
+      row('#f87818', Math.max(0, wd - 2));
+      row('#d03808', Math.max(0, wd - 6));
+    }
+    for (let k = 0; k < 14; k++) {
+      const h = hash(k * 37 + (right ? 500 : 0)), t = (frame + h) % 60;
+      const bx = (h % LAVA_REACH) * (b.lava / LAVA_REACH) * 0.8;
+      if (t < 30) disc(ctx, right ? W - bx : bx, (h >>> 7) % H, 1 + t / 9, t > 24 ? '#fce070' : '#f86010');
+    }
+  }
+}
+
+/** The glow that gathers where a special attack is about to come from, in the attack's own colour. */
+function drawTell(ctx: Ctx, b: Boss, frame: number) {
+  if (!b.move || b.move.k >= 0 || b.dying >= 0) return;
+  const { m, k } = b.move, tell = m.tell ?? MOVE_TELL;
+  const [x, y] = m.at?.(b) ?? [b.coreX, b.coreY], left = -k / tell;
+  ctx.strokeStyle = ctx.fillStyle = m.color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 6 + left * 24, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.047 + frame / 12, d = 4 + left * 30;
+    ctx.fillRect(Math.round(x + Math.cos(a) * d) - 1, Math.round(y + Math.sin(a) * d) - 1, 2, 2);
+  }
+  if (frame % 4 < 2) disc(ctx, x, y, 3 + (1 - left) * 4, m.color);
+}
+
+/** Overheated or stuck: fire and smoke all over it, and it blinks. Now is the time. */
+function drawSoft(ctx: Ctx, b: Boss, frame: number) {
+  if (b.soft <= 0 || b.dying >= 0) return;
+  if (frame % 10 < 5) {
+    ctx.globalAlpha = 0.3;
+    drawAt(ctx, flash(b.open ? b.def.openSprite : b.def.sprite), b.x, b.y);
+    ctx.globalAlpha = 1;
+  }
+  for (let k = 0; k < 6; k++) {
+    const h = hash(k * 91 + (frame >> 3)), t = frame % 8;
+    disc(ctx, b.x - 44 + (h % 88), b.y - 30 + ((h >>> 9) % 50) - t, 2 + t / 3, t < 4 ? '#f8a020' : '#606068');
   }
 }
 
@@ -1081,6 +1201,8 @@ function drawWorld(ctx: Ctx, w: World, frame: number) {
   if (b && !b.def.ground) drawBoss(ctx, b, frame);
   // Over the shots, so they strike the bubble rather than fly across it.
   if (b?.aura) drawAura(ctx, b.aura, b.x, b.y, frame);
+  if (b) drawSoft(ctx, b, frame);
+  if (b) drawTell(ctx, b, frame);
   for (const e of w.enemies) {
     if (drawTrick(ctx, e, w, frame) || e.def.ground || !e.def.sprite) continue;
     if (e.def.name === 'stealth') {
@@ -1186,7 +1308,7 @@ function drawHud(ctx: Ctx, game: Game, w: World, frame: number) {
     // Boss health: the pods, then the core.
     const b = w.boss;
     const pods = b.pods.reduce((n, e) => n + Math.max(0, e.dead ? 0 : e.hp), 0);
-    const left = b.open ? b.core.hp / b.coreMax : pods / (2 * b.podMax);
+    const left = b.open ? b.core.hp / b.coreMax : pods / (b.pods.length * b.podMax);
     ctx.fillStyle = '#000';
     ctx.fillRect(39, 14, 162, 5);
     ctx.fillStyle = DARK;

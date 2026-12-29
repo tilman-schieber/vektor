@@ -3,7 +3,7 @@
 import type { World, Player } from './world';
 import { ENEMIES, Enemy, WeaponKind, WEAPONS } from './enemies';
 import { Aura, makeAura } from './aura';
-import { TRICKS, fireTorpedo, fireDarts, fireSparks, fireColour, rollBall, iceWall } from './tricks';
+import { TRICKS, fireTorpedo, fireDarts, fireSparks, fireColour, rollBall, iceWall, throwCar, layFloes } from './tricks';
 import { aimed, aimAt, fan, ring, shoot, canFire, lob, flame, needle, needles, frost, bomb } from './bullets';
 import { sfx } from './audio';
 import { W, H } from './draw';
@@ -37,9 +37,39 @@ export interface BossDef {
   shields?: { 2?: WeaponKind[]; 3?: WeaponKind[]; hp: number };
   /** Where it settles after coming on screen. */
   hoverY: number;
-  /** Movement and fire for one frame of phases 1-3. */
+  /** Movement and steady fire for one frame of phases 1-3. */
   act(b: Boss, w: World): void;
+  /** The special attacks of each phase, played in an order nobody can learn by heart. */
+  moves: Record<1 | 2 | 3, MoveSet>;
 }
+
+/** A special attack. A glow in its colour at `at` announces it. */
+export interface Move {
+  /** Frames it runs, once announced. */
+  frames: number;
+  color: string;
+  /** Frames the glow gathers beforehand (default MOVE_TELL). */
+  tell?: number;
+  /** Where the glow gathers (default: the core). */
+  at?(b: Boss): [number, number];
+  /** Whether it can come now. */
+  ok?(b: Boss, w: World): boolean;
+  /** The boss does nothing else meanwhile: act isn't called. */
+  alone?: boolean;
+  step(b: Boss, w: World, k: number): void;
+}
+
+/** What to choose from, and how many frames pass between one and the next. */
+export interface MoveSet {
+  rest: number | ((b: Boss) => number);
+  list: Move[];
+}
+
+export const MOVE_TELL = 30;
+/** The lane a boss charges down: half its width. */
+export const LANE_HALF = 42;
+/** How far lava creeps in from each side of the screen. */
+export const LAVA_REACH = 48;
 
 export interface Limb {
   x: number;
@@ -86,6 +116,19 @@ export class Boss {
   layers: WeaponKind[] = [];
   /** Relays feeding the core, which can't be hurt while any stands. `down`: frames since it was shot. */
   relays: { e: Enemy; down: number }[] = [];
+  /** The special attack under way (k below 0: still being announced), the one before, and frames till the next. */
+  move: { m: Move; k: number } | null = null;
+  private last: Move | null = null;
+  private rest = 60;
+  /** The lane it is about to charge down, and frames until it does. */
+  lane: { x: number; hit: number } | null = null;
+  /** Frames left overheated or stuck: hits anywhere on it count, and count double. */
+  soft = 0;
+  /** Lava along both edges: how wide it is, and whether it is about to rise. */
+  lava = 0;
+  lavaWarn = false;
+  /** The gun that was shot away last. */
+  finalGun = 0;
   /** Full health of one pod, and of the core: tougher every loop. */
   podMax: number;
   coreMax: number;
@@ -146,6 +189,69 @@ export class Boss {
     return this.y + this.def.coreY;
   }
 
+  /** The one gun still standing, or -1. */
+  get lastGun() {
+    const left = this.pods.filter((p) => !p.dead);
+    return left.length === 1 ? this.pods.indexOf(left[0]) : -1;
+  }
+
+  /** Moves toward (x, y), without a jump if something has thrown it far off course. */
+  glide(x: number, y: number) {
+    this.x += Math.max(-2, Math.min(2, x - this.x));
+    this.y += Math.max(-2, Math.min(2, y - this.y));
+  }
+
+  /** Runs over any ship in its lane between rows `top` and `bottom`. */
+  runOver(w: World, top: number, bottom: number) {
+    const x = this.lane?.x ?? this.x;
+    for (const p of w.players) if (Math.abs(p.x - x) < LANE_HALF - 2 && p.y > top && p.y < bottom) w.hurt(p);
+  }
+
+  /** Its guard is down for `frames`: everything that hits it bites. */
+  expose(w: World, frames: number, text: string) {
+    this.soft = frames;
+    w.popup(this.x, this.y + 62, text);
+  }
+
+  /** What a shot at piece e really hurts: while its guard is down the hull is no cover. */
+  bared(e: Enemy) {
+    if (this.soft <= 0 || e !== this.body) return e;
+    if (this.open) return this.core;
+    return this.pods.filter((p) => !p.dead).sort((a, b) => a.hp - b.hp)[0] ?? e;
+  }
+
+  /** Plays the special attacks. True while one has the boss to itself. */
+  private special(w: World) {
+    const { rest, list } = this.def.moves[this.phase as 1 | 2 | 3];
+    if (!this.move) {
+      if (--this.rest > 0 || !w.anyAlive) return false;
+      const can = list.filter((m) => !m.ok || m.ok(this, w));
+      // Never the same one twice running, unless there is nothing else.
+      const fresh = can.filter((m) => m !== this.last);
+      const pool = fresh.length ? fresh : can;
+      if (!pool.length) return false;
+      const m = pool[Math.floor(w.rng() * pool.length)];
+      this.last = m;
+      this.move = { m, k: -(m.tell ?? MOVE_TELL) };
+    }
+    const { m } = this.move, k = this.move.k++;
+    if (k < 0) return false;
+    m.step(this, w, k);
+    if (k >= m.frames - 1) {
+      this.move = null;
+      this.rest = typeof rest === 'number' ? rest : rest(this);
+    }
+    return !!m.alone;
+  }
+
+  /** A new phase cuts a special attack short, but not one that has carried it out of its place. */
+  private cutMove() {
+    if (this.move?.m.alone && this.move.k >= 0) return;
+    this.move = null;
+    this.beam = null;
+    this.rest = 45;
+  }
+
   update(w: World) {
     this.t++;
     if (this.dying >= 0) return this.updateDying(w);
@@ -159,8 +265,9 @@ export class Boss {
       }
     } else {
       // Reeling, it holds still and holds fire.
+      if (this.soft > 0) this.soft--;
       if (this.stun > 0) this.stun--;
-      else this.def.act(this, w);
+      else if (!this.special(w)) this.def.act(this, w);
       this.stepRelays(w);
       if (this.aura) {
         this.aura.t++;
@@ -169,6 +276,7 @@ export class Boss {
       if (this.phase === 1 && this.pods.every((p) => p.dead)) {
         this.phase = 2;
         this.t = 0;
+        this.cutMove();
         this.core.armored = false;
         this.raise(w);
         w.shake = 20;
@@ -176,6 +284,7 @@ export class Boss {
       } else if (this.phase === 2 && this.core.hp < this.coreMax * 0.5) {
         this.phase = 3;
         this.t = 0;
+        this.cutMove();
         this.raise(w);
         sfx.warning();
       }
@@ -259,10 +368,10 @@ export class Boss {
     });
   }
 
-  /** The ground splits from the core along `ang`: marks run down the screen, then burst one by one. */
-  crack(w: World, ang: number) {
+  /** The ground splits along `ang`, from the core or (x0, y0): marks run down the screen, then burst one by one. */
+  crack(w: World, ang: number, x0 = this.coreX, y0 = this.coreY) {
     for (let k = 0; k < 11; k++) {
-      const d = 46 + k * 25, x = this.coreX + Math.sin(ang) * d, y = this.coreY + Math.cos(ang) * d;
+      const d = 46 + k * 25, x = x0 + Math.sin(ang) * d, y = y0 + Math.cos(ang) * d;
       if (x > 0 && x < W && y < H) w.after(k * 5, () => this.dying < 0 && w.mark(x, y));
     }
   }
@@ -271,13 +380,17 @@ export class Boss {
     w.blast(e.x, e.y, true, this.def.ground);
     w.debris(e.x, e.y, 20, this.def.ground ? '#8a7050' : '#bcbcbc');
     w.shake = Math.max(w.shake, 16);
+    if (e !== this.core) this.finalGun = this.pods.indexOf(e);
     if (e === this.core) {
       this.dying = 0;
+      this.move = this.lane = null;
+      this.lava = this.soft = 0;
+      this.lavaWarn = false;
       this.body.dead = true;
       this.aura = null;
       w.marks = [];
       // Whatever it had in the air goes with it.
-      for (const o of w.enemies) if (o.def.only || o.def.onHit || o.def === TRICKS.relay || o.def === TRICKS.iceBlock) (o.dead = true), w.blast(o.x, o.y, false, false);
+      for (const o of w.enemies) if (o.def.only || o.def.onHit || o.def === TRICKS.relay || o.def === TRICKS.iceBlock || o.def === TRICKS.car || o.def === TRICKS.floe) (o.dead = true), w.blast(o.x, o.y, false, false);
       w.bullets = [];
       w.addScore(50000);
       w.popup(this.x, this.y + 30, '50000');
@@ -305,7 +418,105 @@ export class Boss {
   }
 }
 
+/** Where the last gun stands, and the mouth of its barrel. */
+const lastPos = (b: Boss): [number, number] => b.podPos(Math.max(0, b.lastGun));
+const muzzle = (pod: Enemy): [number, number] => [pod.x + Math.sin(pod.aim) * 10, pod.y + Math.cos(pod.aim) * 10];
+
+/** The last gun's own attack. The gun may be shot away in the middle of it. */
+const lastStand = (frames: number, color: string, step: (b: Boss, w: World, k: number, pod: Enemy, i: number) => void): Move => ({
+  frames,
+  color,
+  at: lastPos,
+  ok: (b) => b.phase === 1 && b.lastGun >= 0,
+  step: (b, w, k) => b.lastGun >= 0 && step(b, w, k, b.pods[b.lastGun], b.lastGun),
+});
+
+/** A beam from the core that aims at a ship, locks, then fires and swings slowly after it. */
+const BEAM: Move = {
+  get frames() {
+    return BEAM_AIM + BEAM_FIRE;
+  },
+  color: '#f878f8',
+  tell: 10,
+  step(b, w, k) {
+    const c = b.core, want = aimAt(w, c.x, c.y + 8);
+    if (k === 0) b.beam = { t: 0, ang: want };
+    const beam = b.beam;
+    if (!beam) return;
+    // It tracks you while it aims, locks when the line turns white, and swings slowly once it burns.
+    const turn = beam.t < BEAM_AIM - BEAM_LOCK ? 0.03 : beam.t < BEAM_AIM ? 0 : 0.0045;
+    beam.ang += Math.max(-turn, Math.min(turn, want - beam.ang));
+    if (beam.t === BEAM_AIM) sfx.beam();
+    if (beam.t >= BEAM_AIM) {
+      w.shake = Math.max(w.shake, 2);
+      for (const p of w.players) if (beamHits(p, c.x, c.y + 8, beam.ang)) w.hurt(p);
+    }
+    if (++beam.t >= BEAM_AIM + BEAM_FIRE) b.beam = null;
+  },
+};
+
+const RED_GLOW = '#f84830', BLUE_GLOW = '#58b0f8', VIOLET_GLOW = '#c070f8', GOLD_GLOW = '#f8d038', FIRE_GLOW = '#f88020', ICE_GLOW = '#a8f0f8', GREEN_GLOW = '#80f880';
+
+// Trick weapons several bosses fire.
+const DARTS: Move = { frames: 20, color: RED_GLOW, step: (b, w, k) => void (k === 0 && fireDarts(w, b.core.x, b.core.y + 20)) };
+const SPARKS: Move = { frames: 20, color: VIOLET_GLOW, step: (b, w, k) => void (k === 0 && fireSparks(w, b.core.x, b.core.y + 24)) };
+const BALL: Move = { frames: 60, color: GOLD_GLOW, step: (b, w, k) => void (k === 0 && rollBall(w, b.core.x, b.core.y + 34)) };
+/** Every gun that still stands fires a spread at you, one after another. */
+const VOLLEY: Move = {
+  frames: 40,
+  color: RED_GLOW,
+  ok: (b) => b.pods.some((p, i) => !p.dead && b.hasGun(i)),
+  step: (b, w, k) => b.pods.forEach((pod, i) => k === i * 10 && !pod.dead && b.hasGun(i) && aimed(w, ...muzzle(pod), 3, 0.18, 2.1)),
+};
+const ballOut = (w: World) => w.enemies.some((e) => e.def === TRICKS.ball && !e.dead);
+
 // ---------- stage 1: the flying fortress ----------
+
+/** The dive: frames climbing away, the lane's warning after that, and the row it comes back to. */
+const DIVE_UP = 50;
+const DIVE_WARN = 70;
+const DIVE_DOWN = 60;
+
+/** Climbs out of sight, dives down a marked lane, and comes back with its engines overheated. */
+const DIVE: Move = {
+  frames: DIVE_UP + DIVE_WARN + DIVE_DOWN + 180,
+  color: '#fcfcfc',
+  alone: true,
+  step(b, w, k) {
+    const top = -70, down = DIVE_UP + DIVE_WARN, back = down + DIVE_DOWN;
+    if (k < down) {
+      b.y = Math.max(top, b.y - 0.1 * k);
+      if (k < DIVE_UP) return;
+      // The lane follows a ship for a moment, then stays put.
+      const x = Math.max(LANE_HALF, Math.min(W - LANE_HALF, w.target(W / 2, H).x));
+      b.lane ??= { x, hit: 0 };
+      if (k < DIVE_UP + 22) b.lane.x += Math.max(-3, Math.min(3, x - b.lane.x));
+      b.lane.hit = down - k;
+      b.x = b.lane.x;
+      if (k % 20 === 0) sfx.warning();
+    } else if (k < back) {
+      if (k === down) sfx.beam();
+      b.y = top + ((H + 150) * (k - down)) / DIVE_DOWN;
+      w.shake = Math.max(w.shake, 5);
+      b.runOver(w, b.y - 44, b.y + 44);
+    } else {
+      b.lane = null;
+      if (k === back) b.y = top;
+      b.glide(b.x, b.def.hoverY);
+      if (k === back + 60) b.expose(w, 170, 'ENGINES HOT!');
+    }
+  },
+};
+
+/** Escort fighters launch in pairs off the rear deck and swoop down at you. */
+const ESCORT: Move = {
+  frames: 20,
+  color: GREEN_GLOW,
+  at: (b) => [b.x, b.y - 30],
+  step(b, w, k) {
+    if (k === 0) for (const side of [-1, 1]) w.spawn(ENEMIES.fighter, b.x + side * 20, b.y - 30, [2, 190 + side * 10, 20]).seen = true;
+  },
+};
 
 export const FORTRESS: BossDef = {
   name: 'SKY FORTRESS',
@@ -327,46 +538,115 @@ export const FORTRESS: BossDef = {
   hoverY: 74,
   act(b, w) {
     const c = b.core;
-    // Escort fighters launch in pairs off the rear deck and swoop down at you.
-    const escorts = (every: number) => {
-      if (b.t % every !== every - 1 || !w.anyAlive) return;
-      for (const side of [-1, 1]) {
-        const e = w.spawn(ENEMIES.fighter, b.x + side * 20, b.y - 30, [2, 190 + side * 10, 20]);
-        e.seen = true;
-      }
-    };
     if (b.phase === 1) {
-      b.x = W / 2 + Math.sin(b.t / 90) * 34;
+      b.glide(W / 2 + Math.sin(b.t / 90) * 34, 74);
       b.pods.forEach((pod, i) => {
         if (pod.dead) return;
         const side = i ? 1 : -1;
         const k = (b.t + (side > 0 ? 40 : 0)) % 100;
         if (k === 0) aimed(w, pod.x, pod.y + 10, 3, 0.2, 2.2);
-        if (b.t % 200 === 120 + (side > 0 ? 30 : 0)) fan(w, pod.x, pod.y + 10, side * -0.2, 5, 0.26, 1.5, true);
       });
-      escorts(260);
     } else if (b.phase === 2) {
-      // The bomb bay opens: rows of bombs fall and burst into crosses. Stand between them.
-      b.x += (W / 2 - b.x) * 0.02;
-      if (b.t % 100 === 40) for (let k = -2; k <= 2; k++) bomb(w, c.x + k * 22, c.y + 14, 30 + Math.abs(k) * 6 + Math.floor(w.rng() * 20));
+      b.glide(b.x + (W / 2 - b.x) * 0.02, 74);
       if (b.t % 100 === 90) aimed(w, b.x, b.y + 20, 3, 0.12, 2.6, true);
-      if (b.t % 300 === 160) fireDarts(w, c.x, c.y + 20);
     } else {
-      b.x = W / 2 + Math.sin(b.t / 50) * 60;
+      b.glide(W / 2 + Math.sin(b.t / 50) * 60, 74);
       if (b.t % 5 === 0 && canFire(w, b.x, b.y)) {
         b.spin += 0.27;
         for (let k = 0; k < 3; k++) shoot(w, c.x, c.y, b.spin + (k * Math.PI * 2) / 3, 1.5);
         sfx.enemyShot();
       }
       if (b.t % 90 === 45) aimed(w, b.x, b.y + 20, 3, 0.2, 2.4, true);
-      escorts(220);
-      // A blue torpedo now and then: burn it down with the laser, or outrun it.
-      if (b.t % 280 === 80) fireTorpedo(w, b.x + (b.t % 560 === 80 ? -30 : 30), b.y + 16);
     }
+  },
+  moves: {
+    1: {
+      rest: 60,
+      list: [
+        {
+          // Both pods throw a wide fan of heavy shells across the middle.
+          frames: 45,
+          color: RED_GLOW,
+          step: (b, w, k) =>
+            b.pods.forEach((pod, i) => {
+              const side = i ? 1 : -1;
+              if (!pod.dead && k === i * 30) fan(w, pod.x, pod.y + 10, side * -0.2, 5, 0.26, 1.5, true);
+            }),
+        },
+        ESCORT,
+        DARTS,
+        // The last pod hoses the screen from side to side.
+        lastStand(96, GOLD_GLOW, (_b, w, k, pod) => {
+          if (k % 6 === 0) fan(w, pod.x, pod.y + 10, Math.sin(k / 15) * 0.9, 1, 0, 2.1);
+        }),
+      ],
+    },
+    2: {
+      rest: 50,
+      list: [
+        {
+          // The bomb bay opens: rows of bombs fall and burst into crosses. Stand between them.
+          frames: 30,
+          color: FIRE_GLOW,
+          step(b, w, k) {
+            if (k === 0) for (let j = -2; j <= 2; j++) bomb(w, b.core.x + j * 22, b.core.y + 14, 30 + Math.abs(j) * 6 + Math.floor(w.rng() * 20));
+          },
+        },
+        DARTS,
+        DIVE,
+      ],
+    },
+    3: {
+      rest: 70,
+      list: [
+        // A blue torpedo: burn it down with the laser, or outrun it.
+        { frames: 20, color: BLUE_GLOW, step: (b, w, k) => void (k === 0 && fireTorpedo(w, b.x + (w.rng() < 0.5 ? -30 : 30), b.y + 16)) },
+        ESCORT,
+        DIVE,
+      ],
+    },
   },
 };
 
 // ---------- stage 2: the desert crawler ----------
+
+/** The ram: frames it backs up, and how long it is stuck afterwards. */
+const RAM_BACK = 85;
+const RAM_STUCK = 130;
+const RAM_ROW = 200;
+
+/** Backs up with its tracks spinning, rams down the marked lane, and digs itself in. */
+const RAM: Move = {
+  frames: RAM_BACK + RAM_STUCK + 85,
+  color: '#fcfcfc',
+  alone: true,
+  ok: (_b, w) => !ballOut(w),
+  step(b, w, k) {
+    if (k < RAM_BACK) {
+      const x = Math.max(LANE_HALF, Math.min(W - LANE_HALF, w.target(b.x, b.y).x));
+      b.lane ??= { x: b.x, hit: 0 };
+      if (k < 28) b.lane.x += Math.max(-3, Math.min(3, x - b.lane.x));
+      b.lane.hit = RAM_BACK - k;
+      b.glide(b.lane.x, 62);
+      w.shake = Math.max(w.shake, 2);
+      if (k % 20 === 0) sfx.warning();
+      if (k % 2) w.particles.push({ x: b.x + (w.rng() < 0.5 ? -40 : 40), y: b.y + 34, vx: (w.rng() - 0.5) * 2, vy: 1.5, life: 20, color: '#d8b070' });
+    } else if (b.lane) {
+      b.x = b.lane.x;
+      b.y = Math.min(RAM_ROW, b.y + 5.5);
+      w.shake = Math.max(w.shake, 4);
+      b.runOver(w, b.y - 40, b.y + 48);
+      if (b.y < RAM_ROW) return;
+      // The shock runs on down the lane.
+      b.runOver(w, b.y, H + 20);
+      b.lane = null;
+      w.shake = 24;
+      w.debris(b.x, b.y + 44, 40, '#d8b070');
+      sfx.bigBoom();
+      b.expose(w, RAM_STUCK, 'STUCK!');
+    } else if (b.soft <= 0) b.glide(b.x, 90);
+  },
+};
 
 export const CRAWLER: BossDef = {
   name: 'DESERT CRAWLER',
@@ -392,10 +672,8 @@ export const CRAWLER: BossDef = {
   act(b, w) {
     const c = b.core;
     // It grinds back and forth on its tracks; once open it turns to follow you, faster in a rage.
-    if (b.phase === 1) b.x = W / 2 + Math.sin(b.t / 140) * 22;
-    else b.x += Math.max(-1, Math.min(1, (w.target(b.x, b.y).x - b.x) * 0.01)) * (b.phase === 3 ? 0.7 : 0.35);
-    b.x = Math.max(W / 2 - 60, Math.min(W / 2 + 60, b.x));
-    b.y = 90 + Math.sin(b.t / 70) * 8;
+    const x = b.phase === 1 ? W / 2 + Math.sin(b.t / 140) * 22 : b.x + Math.max(-1, Math.min(1, (w.target(b.x, b.y).x - b.x) * 0.01)) * (b.phase === 3 ? 0.7 : 0.35);
+    b.glide(Math.max(W / 2 - 60, Math.min(W / 2 + 60, x)), 90 + Math.sin(b.t / 70) * 8);
     if (b.phase === 1) {
       // Front turrets throw needles that lock on; rear turrets fire plain pairs.
       b.pods.forEach((pod, i) => {
@@ -404,16 +682,10 @@ export const CRAWLER: BossDef = {
         if (i < 2 && (b.t + i * 55) % 110 === 0) needles(w, gx, gy, pod.aim, 3, 0.35, 1.6, 30, 3.2);
         if (i >= 2 && (b.t + i * 23) % 92 === 0) fan(w, gx, gy, pod.aim, 2, 0.14, 2.0);
       });
-      // Now and then a curtain of needles thrown wide across the screen, all turning on you at once.
-      if (b.t % 300 === 240) needles(w, c.x, c.y + 10, 0, 9, 0.28, 4.5, 44, 3.0);
     } else if (b.phase === 2) {
-      // A ring of needles that hangs round the hull, then bursts outward; between them, a trio that locks on.
-      if (b.t % 90 === 0) needles(w, c.x, c.y, b.t / 50, 12 + w.loop * 2, (Math.PI * 2) / (12 + w.loop * 2), 3, 34, 2.4, false);
+      // A trio that locks on.
       if (b.t % 90 === 50) needles(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 3, 0.3, 1.4, 26, 3.2);
-      if (b.t % 260 === 120) fireSparks(w, c.x, c.y + 24);
     } else {
-      // An iron ball rolls off its bow: the vulcan drives it back.
-      if (b.t % 420 === 90) rollBall(w, c.x, c.y + 34);
       // A spiral of needles that freeze in place and then fly on, and a fan of locks every so often.
       if (b.t % 8 === 0 && canFire(w, c.x, c.y)) {
         b.spin += 0.5;
@@ -423,9 +695,80 @@ export const CRAWLER: BossDef = {
       if (b.t % 120 === 60) needles(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 5, 0.3, 1.6, 30, 3.0);
     }
   },
+  moves: {
+    1: {
+      rest: 130,
+      list: [
+        // A curtain of needles thrown wide across the screen, all turning on you at once.
+        { frames: 50, color: GOLD_GLOW, step: (b, w, k) => void (k === 0 && needles(w, b.core.x, b.core.y + 10, 0, 9, 0.28, 4.5, 44, 3.0)) },
+        RAM,
+        VOLLEY,
+        // The last turret hangs two rings of needles round itself, one inside the other.
+        lastStand(70, RED_GLOW, (_b, w, k, pod) => {
+          if (k % 40 === 0) needles(w, pod.x, pod.y, k / 60, 10, Math.PI / 5, k ? 2 : 3, 40, 2.4, false);
+        }),
+      ],
+    },
+    2: {
+      rest: 50,
+      list: [
+        {
+          // Rings of needles that hang round the hull, then burst outward.
+          frames: 100,
+          color: GOLD_GLOW,
+          step(b, w, k) {
+            const n = 12 + w.loop * 2;
+            if (k % 80 === 0) needles(w, b.core.x, b.core.y, b.t / 50, n, (Math.PI * 2) / n, 3, 34, 2.4, false);
+          },
+        },
+        SPARKS,
+        RAM,
+      ],
+    },
+    // An iron ball rolls off its bow: the vulcan drives it back.
+    3: { rest: 130, list: [BALL, RAM, DARTS] },
+  },
 };
 
 // ---------- stage 3: the battleship ----------
+
+/** Broadsides of frost from both beams, snaking out to the sides. */
+const BROADSIDE: Move = {
+  frames: 20,
+  color: ICE_GLOW,
+  step(b, w, k) {
+    if (k > 0) return;
+    for (let j = 0; j < 5; j++) {
+      frost(w, b.x - 20, b.y + (j - 2) * 12, 0.9, 1.5, 0.35, j * 0.4);
+      frost(w, b.x + 20, b.y + (j - 2) * 12, -0.9, 1.5, 0.35, j * 0.4);
+    }
+  },
+};
+
+/** A wall of ice from shore to shore: shoot a hole in it. */
+const ICE_WALL: Move = { frames: 170, color: '#fcfcfc', step: (_b, w, k) => void (k === 0 && iceWall(w)) };
+
+/** Floes break the surface, then a blizzard: get under one, and stay there while it lasts. */
+const FLOES: Move = {
+  frames: 230,
+  color: BLUE_GLOW,
+  alone: true,
+  step(b, w, k) {
+    sail(b);
+    const c = b.core;
+    if (k === 0) {
+      layFloes(w);
+      w.popup(W / 2, 176, 'TAKE COVER!');
+    }
+    if (k >= 80 && k < 210 && k % 13 === 0) aimed(w, c.x, c.y + 12, 5, 0.13, 2.3);
+  },
+};
+
+/** Sways at anchor; once open it steams forward toward you and back again. */
+function sail(b: Boss) {
+  const toY = b.phase === 1 ? 98 : 98 + (1 - Math.cos(b.t / 110)) * 22;
+  b.glide(W / 2 + Math.sin(b.t / 160) * 18, b.y + (toY - b.y) * 0.05);
+}
 
 export const BATTLESHIP: BossDef = {
   name: 'FROST BATTLESHIP',
@@ -449,10 +792,7 @@ export const BATTLESHIP: BossDef = {
   hoverY: 98,
   act(b, w) {
     const c = b.core;
-    b.x = W / 2 + Math.sin(b.t / 160) * 18;
-    // Once open it steams forward toward you and back again.
-    const toY = b.phase === 1 ? 98 : 98 + (1 - Math.cos(b.t / 110)) * 22;
-    b.y += (toY - b.y) * 0.05;
+    sail(b);
     if (b.phase === 1) {
       b.pods.forEach((pod, i) => {
         if (pod.dead) return;
@@ -462,20 +802,10 @@ export const BATTLESHIP: BossDef = {
           for (let k = 0; k < 6; k++) w.after(k * 6, () => !pod.dead && frost(w, pod.x, pod.y + 10, a, 1.9, 0.45));
         } else if (i > 0 && (b.t + i * 27) % 110 === 0) fan(w, pod.x + Math.sin(pod.aim) * 10, pod.y + Math.cos(pod.aim) * 10, pod.aim, 3, 0.12, 2.0);
       });
-      // Torpedoes from its tubes, port and starboard in turn.
-      if (b.t % 320 === 150) fireTorpedo(w, b.x + (b.t % 640 === 150 ? -22 : 22), b.y + 20, b.t % 640 === 150 ? -0.8 : 0.8);
-      // Broadsides of frost from both beams, snaking out to the sides.
-      if (b.t % 260 === 200)
-        for (let k = 0; k < 5; k++) {
-          frost(w, b.x - 20, b.y + (k - 2) * 12, 0.9, 1.5, 0.35, k * 0.4);
-          frost(w, b.x + 20, b.y + (k - 2) * 12, -0.9, 1.5, 0.35, k * 0.4);
-        }
     } else if (b.phase === 2) {
       // A curtain of frost straight down across the beam, swaying together; aimed shots between.
       if (b.t % 64 === 0) for (let k = -3; k <= 3; k++) frost(w, c.x + k * 18, c.y + 10, 0, 1.4, 0.4);
       if (b.t % 64 === 32) aimed(w, c.x, c.y + 12, 3, 0.16, 2.2);
-      // A wall of ice from shore to shore: shoot a hole in it.
-      if (b.t % 420 === 130) iceWall(w);
     } else {
       // A snowflake: six arms of frost, each burst turned a little further, and aimed shells.
       if (b.t % 22 === 0) {
@@ -483,9 +813,44 @@ export const BATTLESHIP: BossDef = {
         for (let k = 0; k < 6; k++) frost(w, c.x, c.y, b.spin + (k * Math.PI) / 3, 1.3, 0.3);
       }
       if (b.t % 70 === 35) aimed(w, c.x, c.y + 12, 1, 0, 2.6, true);
-      if (b.t % 480 === 200) iceWall(w);
-      if (b.t % 480 === 420) for (const side of [-1, 1]) fireTorpedo(w, b.x + side * 22, b.y + 20, side * 0.9);
     }
+  },
+  moves: {
+    1: {
+      rest: 90,
+      list: [
+        BROADSIDE,
+        {
+          // A torpedo from its tubes, port or starboard.
+          frames: 20,
+          color: BLUE_GLOW,
+          step(b, w, k) {
+            const side = w.rng() < 0.5 ? -1 : 1;
+            if (k === 0) fireTorpedo(w, b.x + side * 22, b.y + 20, side * 0.8);
+          },
+        },
+        VOLLEY,
+        // The last gun sends out two snakes of frost, one to each side of you.
+        lastStand(60, ICE_GLOW, (_b, w, k, pod) => {
+          if (k < 48 && k % 6 === 0) for (const off of [-0.32, 0.32]) frost(w, pod.x, pod.y + 10, pod.aim + off, 1.9, 0.3);
+        }),
+      ],
+    },
+    2: { rest: 80, list: [ICE_WALL, FLOES, BROADSIDE] },
+    3: {
+      rest: 110,
+      list: [
+        ICE_WALL,
+        FLOES,
+        {
+          frames: 20,
+          color: GOLD_GLOW,
+          step(b, w, k) {
+            if (k === 0) for (const side of [-1, 1]) fireTorpedo(w, b.x + side * 22, b.y + 20, side * 0.9);
+          },
+        },
+      ],
+    },
   },
 };
 
@@ -493,6 +858,16 @@ export const BATTLESHIP: BossDef = {
 
 /** The walker's stride: a leg's swing, 0..2π. Leg 0 and leg 1 are half a stride apart. */
 const stride = (b: Boss, leg: number) => b.t / 30 + leg * Math.PI;
+
+/** Picks wrecked cars off the street and throws them. They can be shot down on the way. */
+const CARS: Move = {
+  frames: 90,
+  color: GOLD_GLOW,
+  at: (b) => [b.x, b.y + 8],
+  step(b, w, k) {
+    if (k % 30 === 0) throwCar(w, b.x + (k % 60 ? 42 : -42), b.y - 10);
+  },
+};
 
 export const WALKER: BossDef = {
   name: 'GIANT WALKER',
@@ -524,10 +899,9 @@ export const WALKER: BossDef = {
     const c = b.core;
     // With both legs shot away it sinks to its knees and stops walking.
     const kneel = b.pods[2].dead && b.pods[3].dead;
-    if (kneel) b.y += (104 - b.y) * 0.05;
+    if (kneel) b.glide(b.x, b.y + (104 - b.y) * 0.05);
     else {
-      b.x = W / 2 + Math.sin(b.t / 200) * 20;
-      b.y = 92 + Math.abs(Math.sin(b.t / 30)) * 2;
+      b.glide(W / 2 + Math.sin(b.t / 200) * 20, 92 + Math.abs(Math.sin(b.t / 30)) * 2);
       // Each time a foot comes down the ground shakes, and a live leg sends out a ring.
       for (const leg of [0, 1]) {
         const now = Math.sin(stride(b, leg)), before = Math.sin(stride(b, leg) - 1 / 30);
@@ -555,22 +929,6 @@ export const WALKER: BossDef = {
       return;
     }
     b.light = null;
-    // From here on the core charges a beam: it aims, then fires and swings slowly after you.
-    const period = b.phase === 2 ? 200 : 170;
-    if (b.t % period === 40) b.beam = { t: 0, ang: aimAt(w, c.x, c.y + 8) };
-    if (b.beam) {
-      const beam = b.beam;
-      const want = aimAt(w, c.x, c.y + 8);
-      // It tracks you while it aims, locks when the line turns white, and swings slowly once it burns.
-      const turn = beam.t < BEAM_AIM - BEAM_LOCK ? 0.03 : beam.t < BEAM_AIM ? 0 : 0.0045;
-      beam.ang += Math.max(-turn, Math.min(turn, want - beam.ang));
-      if (beam.t === BEAM_AIM) sfx.beam();
-      if (beam.t >= BEAM_AIM) {
-        w.shake = Math.max(w.shake, 2);
-        for (const p of w.players) if (beamHits(p, c.x, c.y + 8, beam.ang)) w.hurt(p);
-      }
-      if (++beam.t >= BEAM_AIM + BEAM_FIRE) b.beam = null;
-    }
     if (b.phase === 2) {
       // Relays feed the core: they come back one by one unless all three go down together.
       if (b.t % 1100 === 30) b.relay(w, 3);
@@ -578,20 +936,48 @@ export const WALKER: BossDef = {
       if (!b.beam && b.t % 7 === 0) shoot(w, c.x, c.y + 8, Math.sin(b.t / 40) * 0.9, 2.2);
       if (b.t % 120 === 60) ring(w, c.x, c.y, 12 + w.loop * 2, 1.3, b.t / 30);
     } else {
-      if (b.t % 320 === 220) fireDarts(w, c.x, c.y + 20);
       // In a rage it also calls down mortars: a marker where each shell will land, then the blast.
-      if (b.t % 40 === 20 && w.anyAlive) {
-        // Round a ship still flying, each in turn.
-        const alive = w.players.filter((p) => p.alive);
-        const p = alive[Math.floor(b.t / 40) % alive.length];
-        const x = Math.max(16, Math.min(W - 16, p.x + (w.rng() - 0.5) * 70));
-        const y = Math.max(140, Math.min(H - 30, p.y + (w.rng() - 0.5) * 50));
-        w.mark(x, y);
-        sfx.mortar();
-      }
+      if (b.t % 40 === 20) mortar(w, Math.floor(b.t / 40));
     }
   },
+  moves: {
+    1: {
+      rest: 170,
+      list: [
+        CARS,
+        VOLLEY,
+        {
+          // Three mortar shells round a ship.
+          frames: 60,
+          color: '#fcfcfc',
+          step(_b, w, k) {
+            if (k % 20 === 0) mortar(w, k / 20);
+          },
+        },
+        // The last cannon fans its fire from side to side; the last leg stamps cracks into the street.
+        lastStand(80, RED_GLOW, (b, w, k, pod, i) => {
+          if (i < 2) {
+            if (k % 13 === 0) fan(w, ...muzzle(pod), Math.sin(k / 13) * 0.6, 3, 0.35, 2);
+          } else if (k === 0) {
+            w.shake = 16;
+            for (const off of [-0.3, 0.3]) b.crack(w, aimAt(w, pod.x, pod.y) + off, pod.x, pod.y);
+          }
+        }),
+      ],
+    },
+    2: { rest: 60, list: [BEAM, CARS, DARTS] },
+    3: { rest: 45, list: [BEAM, CARS, DARTS] },
+  },
 };
+
+/** A mortar shell near a ship still flying, each in turn. */
+function mortar(w: World, turn: number) {
+  if (!w.anyAlive) return;
+  const alive = w.players.filter((p) => p.alive);
+  const p = alive[turn % alive.length];
+  w.mark(Math.max(16, Math.min(W - 16, p.x + (w.rng() - 0.5) * 70)), Math.max(140, Math.min(H - 30, p.y + (w.rng() - 0.5) * 50)));
+  sfx.mortar();
+}
 
 /** Searchlight: the cone's half-width, and how many frames in it before the cannons open up. */
 export const LIGHT_SPREAD = 0.17;
@@ -613,6 +999,30 @@ function beamHits(p: Player, x: number, y: number, ang: number) {
 }
 
 // ---------- stage 5: the crater fortress ----------
+
+/** Lava: frames the edges glow, rise, stand and sink. */
+const LAVA_WARN = 80;
+const LAVA_RISE = 40;
+const LAVA_HOLD = 170;
+
+/** Lava wells up along both edges, and there is only the middle left to fly in for a while. */
+const LAVA: Move = {
+  frames: LAVA_WARN + LAVA_RISE * 2 + LAVA_HOLD,
+  color: FIRE_GLOW,
+  alone: true,
+  step(b, w, k) {
+    const c = b.core;
+    b.lavaWarn = k < LAVA_WARN;
+    const up = k - LAVA_WARN, down = LAVA_WARN + LAVA_RISE * 2 + LAVA_HOLD - 1 - k;
+    b.lava = LAVA_REACH * Math.max(0, Math.min(1, up / LAVA_RISE, down / LAVA_RISE));
+    if (k % 25 === 0 && b.lavaWarn) sfx.warning();
+    for (const p of w.players) if (b.lava > 8 && (p.x < b.lava - 2 || p.x > W - b.lava + 2)) w.hurt(p);
+    if (k % 3 === 0 && b.lava > 8) w.particles.push({ x: w.rng() < 0.5 ? w.rng() * b.lava : W - w.rng() * b.lava, y: w.rng() * H, vx: 0, vy: -0.8, life: 16, color: '#f8d838' });
+    // Narrow as it is, it fires little.
+    if (up > 0 && up % 60 === 30) aimed(w, c.x, c.y + 10, 1, 0, 2.2, true);
+    if (up > 0 && up % 60 === 0) aimed(w, c.x, c.y + 10, 2, 0.5, 1.8);
+  },
+};
 
 export const CRATER: BossDef = {
   name: 'CRATER FORTRESS',
@@ -637,7 +1047,7 @@ export const CRATER: BossDef = {
   hoverY: 96,
   act(b, w) {
     const c = b.core;
-    b.x = W / 2 + Math.sin(b.t / 240) * 12;
+    b.glide(W / 2 + Math.sin(b.t / 240) * 12, b.y);
     if (b.phase === 1) {
       // The flame cannons spray in bursts; they reach only so far, so keep your distance.
       [0, 1].forEach((i) => {
@@ -646,24 +1056,11 @@ export const CRATER: BossDef = {
         if (!pod.dead && k < 45 && k % 4 === 0) flame(w, pod.x + Math.sin(pod.aim) * 12, pod.y + Math.cos(pod.aim) * 12, pod.aim);
         if (!pod.dead && k === 60) aimed(w, pod.x, pod.y, 3, 0.22, 2.0);
       });
-      // The racks launch in turn: homing rockets from the left, armoured torpedoes from the right.
-      [2, 3].forEach((i) => {
-        const pod = b.pods[i];
-        if (pod.dead || (b.t + (i - 2) * 90) % 180 !== 0 || !w.anyAlive) return;
-        if (i === 3) return fireTorpedo(w, pod.x, pod.y + 10);
-        const r = w.spawn(ENEMIES.rocket, pod.x, pod.y + 10, []);
-        r.aim = aimAt(w, pod.x, pod.y);
-        r.seen = true;
-      });
     } else if (b.phase === 2) {
       // Lava bombs that burst into rings, between aimed shots.
       if (b.t % 70 === 0) lob(w, c.x, c.y + 10, aimAt(w, c.x, c.y) + (w.rng() - 0.5) * 0.6, 1.7, 46);
       if (b.t % 70 === 35) aimed(w, c.x, c.y + 10, 3, 0.16, 2.4);
-      if (b.t % 280 === 150) fireSparks(w, c.x, c.y + 24);
     } else {
-      // The crater floor cracks open toward you, and a ball of rock rolls out.
-      if (b.t % 210 === 150) for (const off of [-0.5, 0, 0.5]) b.crack(w, aimAt(w, c.x, c.y) + off);
-      if (b.t % 420 === 60) rollBall(w, c.x, c.y + 30);
       if (b.t % 6 === 0 && canFire(w, c.x, c.y)) {
         b.spin += 0.31;
         shoot(w, c.x, c.y, b.spin, 1.6);
@@ -672,7 +1069,78 @@ export const CRATER: BossDef = {
       if (b.t % 55 === 0) lob(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 1.9, 38);
     }
   },
+  moves: {
+    1: {
+      rest: 45,
+      list: [
+        {
+          // The left rack: a homing rocket.
+          frames: 15,
+          color: FIRE_GLOW,
+          at: (b) => b.podPos(2),
+          ok: (b) => !b.pods[2].dead,
+          step(b, w, k) {
+            const pod = b.pods[2];
+            if (k === 0 && !pod.dead) launch(w, pod.x, pod.y + 10, aimAt(w, pod.x, pod.y));
+          },
+        },
+        {
+          // The right rack: an armoured torpedo.
+          frames: 15,
+          color: BLUE_GLOW,
+          at: (b) => b.podPos(3),
+          ok: (b) => !b.pods[3].dead,
+          step: (b, w, k) => void (k === 0 && !b.pods[3].dead && fireTorpedo(w, b.pods[3].x, b.pods[3].y + 10)),
+        },
+        VOLLEY,
+        // The last flame cannon sweeps its fire across; the last rack empties itself.
+        lastStand(90, RED_GLOW, (_b, w, k, pod, i) => {
+          if (i >= 2) {
+            if (k % 40 === 0) launch(w, pod.x, pod.y + 10, (k / 40 - 1) * 0.7);
+          } else if (k % 4 === 0) flame(w, pod.x, pod.y + 12, Math.sin(k / 14) * 1.1);
+        }),
+      ],
+    },
+    2: {
+      rest: 80,
+      list: [
+        SPARKS,
+        LAVA,
+        {
+          // Three lava bombs at once, spread wide.
+          frames: 30,
+          color: RED_GLOW,
+          step(b, w, k) {
+            if (k === 0) for (const off of [-0.7, 0, 0.7]) lob(w, b.core.x, b.core.y + 10, aimAt(w, b.core.x, b.core.y) + off, 1.7, 46);
+          },
+        },
+      ],
+    },
+    3: {
+      rest: 70,
+      list: [
+        {
+          // The crater floor cracks open toward you.
+          frames: 90,
+          color: RED_GLOW,
+          step(b, w, k) {
+            if (k === 0) for (const off of [-0.5, 0, 0.5]) b.crack(w, aimAt(w, b.core.x, b.core.y) + off);
+          },
+        },
+        BALL,
+        LAVA,
+      ],
+    },
+  },
 };
+
+/** One homing rocket, set off along `ang`. */
+function launch(w: World, x: number, y: number, ang: number) {
+  if (!w.anyAlive) return;
+  const r = w.spawn(ENEMIES.rocket, x, y, []);
+  r.aim = ang;
+  r.seen = true;
+}
 
 // ---------- stage 6: the mothership ----------
 
@@ -680,6 +1148,55 @@ export const CRATER: BossDef = {
 export const CHARGE_FRAMES = 240;
 const CHARGE_BREAK = 0.07;
 const MEGA_FRAMES = 80;
+
+/** Every battery has its own weapon: lobbed bombs, big spreads, locking needles, frost snakes. `all`: everything it has. */
+function battery(w: World, pod: Enemy, i: number, all = false) {
+  const [x, y] = muzzle(pod), a = pod.aim;
+  if (i === 0) for (const off of all ? [-0.5, 0, 0.5] : [0]) lob(w, x, y, a + off, 1.6, 50);
+  else if (i === 1) fan(w, x, y, a, all ? 9 : 5, 0.2, 1.8, true);
+  else if (i === 2) needles(w, x, y, a, all ? 7 : 3, 0.3, all ? 2.2 : 1.6, all ? 40 : 28, 3.2);
+  else for (let k = 0; k < 5; k++) for (const off of all ? [-0.35, 0.35] : [0]) w.after(k * 6, () => !pod.dead && frost(w, pod.x, pod.y + 10, a + off, 1.9, all ? 0.3 : 0.45));
+}
+
+const BATTERY_GLOW = [FIRE_GLOW, RED_GLOW, GOLD_GLOW, ICE_GLOW];
+
+/** Twin beams that close like scissors toward the middle, then open again: under it is safe, until the aimed shots come. */
+const SCISSORS: Move = {
+  get frames() {
+    return BEAM_AIM + SCISSOR_FRAMES;
+  },
+  color: '#f878f8',
+  tell: 15,
+  step(b, w, k) {
+    const c = b.core;
+    if (k === 0) b.beam = { t: 0, ang: SCISSOR_OPEN, twin: true };
+    const beam = b.beam;
+    if (!beam) return;
+    if (beam.t >= BEAM_AIM) {
+      const f = (beam.t - BEAM_AIM) / SCISSOR_FRAMES;
+      beam.ang = SCISSOR_OPEN - (SCISSOR_OPEN - SCISSOR_SHUT) * Math.sin(Math.PI * f);
+      if (beam.t === BEAM_AIM) sfx.beam();
+      w.shake = Math.max(w.shake, 2);
+      for (const p of w.players) if (beamHits(p, c.x, c.y + 8, beam.ang) || beamHits(p, c.x, c.y + 8, -beam.ang)) w.hurt(p);
+    }
+    if (++beam.t >= BEAM_AIM + SCISSOR_FRAMES) b.beam = null;
+    if (beam.t > BEAM_AIM && beam.t % 40 === 0) aimed(w, c.x, c.y + 10, 1, 0, 2.2);
+  },
+};
+
+/** It gathers an all-out beam: hurt the core enough while it charges to break it, or have a bomb ready. */
+const CHARGE: Move = {
+  frames: 26 + CHARGE_FRAMES + MEGA_FRAMES,
+  color: '#fcfcfc',
+  ok: (b) => !b.aura,
+  step(b, w, k) {
+    // Thrown back while it charges, the ball breaks the charge.
+    if (k === 0) rollBall(w, b.core.x, b.core.y + 40);
+    if (k !== 25 || b.aura) return;
+    b.charge = { t: 0, hp: b.core.hp };
+    w.bullets = w.bullets.filter((x) => x.y > b.core.y + 60);
+  },
+};
 
 export const MOTHERSHIP: BossDef = {
   name: 'MOTHERSHIP',
@@ -705,45 +1222,19 @@ export const MOTHERSHIP: BossDef = {
   hoverY: 86,
   act(b, w) {
     const c = b.core;
-    b.x = W / 2 + Math.sin(b.t / 130) * 26;
+    b.glide(W / 2 + Math.sin(b.t / 130) * 26, b.y);
     if (b.phase === 1) {
-      // Every battery has its own weapon: lobbed bombs, big spreads, locking needles, frost snakes.
-      const [rl, rr, fl, fr] = b.pods;
-      const gun = (pod: Enemy): [number, number] => [pod.x + Math.sin(pod.aim) * 10, pod.y + Math.cos(pod.aim) * 10];
-      if (!rl.dead && b.t % 160 === 40) lob(w, ...gun(rl), rl.aim, 1.6, 50);
-      if (!rr.dead && b.t % 140 === 110) fan(w, ...gun(rr), rr.aim, 5, 0.2, 1.8, true);
-      if (!fl.dead && b.t % 120 === 0) needles(w, ...gun(fl), fl.aim, 3, 0.3, 1.6, 28, 3.2);
-      if (!fr.dead && b.t % 150 === 75) {
-        const a = fr.aim;
-        for (let k = 0; k < 5; k++) w.after(k * 6, () => !fr.dead && frost(w, fr.x, fr.y + 10, a, 1.9, 0.45));
-      }
-      // And it launches raiders from its flanks.
+      // It launches raiders from its flanks; its batteries fire one after another (see moves).
       if (b.t % 300 === 299 && w.anyAlive)
         for (const side of [-1, 1]) w.spawn(ENEMIES.raider, b.x + side * 70, b.y, [2, 200, 15]).seen = true;
     } else if (b.phase === 2) {
-      // Twin beams that close like scissors toward the middle, then open again: under it is safe, until
-      // the aimed shots come. Between the cuts, rings of frost.
-      const k = b.t % 240;
-      if (k === 20) b.beam = { t: 0, ang: SCISSOR_OPEN, twin: true };
-      if (b.beam) {
-        const beam = b.beam;
-        if (beam.t >= BEAM_AIM) {
-          const f = (beam.t - BEAM_AIM) / SCISSOR_FRAMES;
-          beam.ang = SCISSOR_OPEN - (SCISSOR_OPEN - SCISSOR_SHUT) * Math.sin(Math.PI * f);
-          if (beam.t === BEAM_AIM) sfx.beam();
-          w.shake = Math.max(w.shake, 2);
-          for (const p of w.players) if (beamHits(p, c.x, c.y + 8, beam.ang) || beamHits(p, c.x, c.y + 8, -beam.ang)) w.hurt(p);
-        }
-        if (++beam.t >= BEAM_AIM + SCISSOR_FRAMES) b.beam = null;
-        if (beam.t > BEAM_AIM && beam.t % 40 === 0) aimed(w, c.x, c.y + 10, 1, 0, 2.2);
-      } else if (b.t % 30 === 0) {
+      // Rings of frost, except while the beams cut.
+      if (!b.beam && b.t % 30 === 0) {
         b.spin += 0.23;
         for (let k = 0; k < 6; k++) frost(w, c.x, c.y, b.spin + (k * Math.PI) / 3, 1.3, 0.3);
       }
     } else {
-      // Last stand: it charges an all-out beam. Hurt the core enough while it charges to break it,
-      // or have a bomb ready.
-      b.beam = null;
+      // Last stand: every so often it charges an all-out beam (see CHARGE).
       if (b.mega > 0) {
         if (--b.mega % 4 === 0) w.shake = Math.max(w.shake, 6);
         for (const p of w.players) w.hurt(p);
@@ -768,24 +1259,73 @@ export const MOTHERSHIP: BossDef = {
         }
         return;
       }
-      // Thrown back while it charges, the ball breaks the charge.
-      if (b.t % 420 === 235) rollBall(w, c.x, c.y + 40);
-      if (b.t % 140 === 100) fireColour(w, WEAPONS[Math.floor(b.t / 140) % WEAPONS.length], c.x, c.y + 24);
-      if (b.t % 420 === 260 && !b.aura) {
-        b.charge = { t: 0, hp: c.hp };
-        w.bullets = w.bullets.filter((x) => x.y > c.y + 60);
-        return;
-      }
-      // Between charges: a spiral of needles and frost, turning both ways.
-      if (b.t % 9 === 0 && canFire(w, c.x, c.y)) {
-        b.spin += 0.37;
-        needle(w, c.x, c.y, b.spin, 2, 24, 2.3, false);
-        frost(w, c.x, c.y, -b.spin + Math.PI, 1.4, 0.35);
-      }
-      if (b.t % 80 === 40) aimed(w, c.x, c.y + 10, 5, 0.16, 2.4, true);
+      // Between charges it fights on with the weapon of the battery that held out longest.
+      finale(b, w);
+      // Fewer of these when its own weapon is heavy shells already.
+      if (b.t % 80 === 40) aimed(w, c.x, c.y + 10, b.finalGun < 2 ? 1 : 3, 0.16, 2.4, true);
     }
   },
+  moves: {
+    1: {
+      // As fast as four batteries would fire, slower with every one gone.
+      rest: (b) => 160 / Math.max(1, b.pods.filter((p) => !p.dead).length) - 16,
+      list: [
+        ...[0, 1, 2, 3].map(
+          (i): Move => ({
+            frames: 2,
+            tell: 14,
+            color: BATTERY_GLOW[i],
+            at: (b) => b.podPos(i),
+            ok: (b) => !b.pods[i].dead,
+            step: (b, w, k) => void (k === 0 && !b.pods[i].dead && battery(w, b.pods[i], i)),
+          }),
+        ),
+        // The last battery fires everything it has at once.
+        lastStand(30, '#fcfcfc', (_b, w, k, pod, i) => {
+          if (k === 0) battery(w, pod, i, true);
+        }),
+      ],
+    },
+    2: {
+      rest: 25,
+      list: [
+        SCISSORS,
+        { frames: 40, color: GOLD_GLOW, step: (b, w, k) => void (k === 0 && needles(w, b.core.x, b.core.y + 10, 0, 7, 0.3, 3, 40, 2.8)) },
+        SPARKS,
+      ],
+    },
+    3: {
+      rest: 45,
+      list: [
+        CHARGE,
+        ...WEAPONS.map((weapon): Move => ({
+          frames: 40,
+          color: { vulcan: RED_GLOW, laser: BLUE_GLOW, plasma: VIOLET_GLOW }[weapon],
+          step: (b, w, k) => void (k === 0 && fireColour(w, weapon, b.core.x, b.core.y + 24)),
+        })),
+      ],
+    },
+  },
 };
+
+/** The mothership's last fight, by the battery shot away last: bombs, spreads, needles or frost, all about as thick. */
+function finale(b: Boss, w: World) {
+  const { x, y } = b.core;
+  if (!canFire(w, x, y)) return;
+  if (b.finalGun === 0) {
+    if (b.t % 60 === 0) for (const off of [-0.45, 0.45]) lob(w, x, y + 10, aimAt(w, x, y) + off, 1.7, 46);
+  } else if (b.finalGun === 1) {
+    if (b.t % 48 === 0) fan(w, x, y + 10, Math.sin(b.t / 60) * 0.7, 5, 0.3, 1.7, true);
+  } else if (b.finalGun === 2) {
+    if (b.t % 9 === 0) {
+      b.spin += 0.37;
+      for (const off of [0, Math.PI]) needle(w, x, y, b.spin + off, 2, 24, 2.3, false);
+    }
+  } else if (b.t % 27 === 0) {
+    b.spin += 0.23;
+    for (let k = 0; k < 6; k++) frost(w, x, y, b.spin + (k * Math.PI) / 3, 1.4, 0.35);
+  }
+}
 
 /** The scissor beams: how wide they start, how close they close, and for how long they burn. */
 const SCISSOR_OPEN = 1.0;

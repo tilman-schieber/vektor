@@ -869,6 +869,10 @@ export class World {
   /** Hurts e with `by` (nothing: a bomb or a blast, which gets through everything), striking it at (x, y). */
   damage(e: Enemy, dmg: number, by?: HitBy, x = e.x, y = e.y) {
     if (e.dead) return;
+    if (e.def.name === 'part' && this.boss && this.boss.soft > 0) {
+      e = this.boss.bared(e);
+      dmg *= 2;
+    }
     const a = this.auraOf(e);
     if (a) return this.hitAura(a, x, y, dmg, by);
     if (by && e.cover) {
@@ -917,6 +921,7 @@ export class World {
 
   private updateBullets() {
     const bursting: Bullet[] = [];
+    const covers = this.enemies.filter((e) => e.def.shelters && !e.dead);
     for (const b of this.bullets) {
       if (b.hang !== undefined) stepNeedle(this, b);
       if (b.weave !== undefined) stepFrost(b);
@@ -925,6 +930,12 @@ export class World {
       b.t++;
       if (b.x < -8 || b.x > W + 8 || b.y < -8 || b.y > H + 8) b.dead = true;
       if (b.life !== undefined && b.t >= b.life) b.dead = true;
+      for (const e of covers) {
+        if (b.dead || e.dead || Math.hypot(b.x - e.x, b.y - e.y) > e.def.r + b.r) continue;
+        b.dead = true;
+        e.flash = 2;
+        if (--e.hp <= 0) this.kill(e);
+      }
       if (b.burst !== undefined && b.t >= b.burst && !b.dead) {
         b.dead = true;
         bursting.push(b);
