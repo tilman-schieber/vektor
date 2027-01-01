@@ -41,6 +41,8 @@ export interface BossDef {
   act(b: Boss, w: World): void;
   /** The special attacks of each phase, played in an order nobody can learn by heart. */
   moves: Record<1 | 2 | 3, MoveSet>;
+  /** The attack it only has when furious. */
+  wrath: Move;
 }
 
 /** A special attack. A glow in its colour at `at` announces it. */
@@ -85,8 +87,10 @@ const RELAY_STUN = 120;
 /** What the iron ball takes off the core (of its full health), or off a shield. */
 const BALL_BITE = 0.1;
 const BALL_VS_AURA = 0.5;
-/** Shield health for bosses that only raise one on later loops. */
+/** Shield health for bosses that only raise one when furious. */
 const AURA_HP = 140;
+/** A furious boss rests this much of the usual time between attacks. */
+const FURY_REST = 0.6;
 
 export class Boss {
   x = W / 2;
@@ -120,6 +124,8 @@ export class Boss {
   move: { m: Move; k: number } | null = null;
   private last: Move | null = null;
   private rest = 60;
+  /** Where the gap is in what it is throwing: a column or an angle. */
+  gap = 0;
   /** The lane it is about to charge down, and frames until it does. */
   lane: { x: number; hit: number } | null = null;
   /** Frames left overheated or stuck: hits anywhere on it count, and count double. */
@@ -129,8 +135,15 @@ export class Boss {
   lavaWarn = false;
   /** A shock wave: frames until it goes off, then how far it has spread. */
   wave: { wait: number; r: number } | null = null;
+  /** It drags every ship toward it. */
+  pull = false;
   /** The gun that was shot away last. */
   finalGun = 0;
+  /**
+   * From the second loop on it is in a rage from the start: its guns already mix in the attacks of its
+   * rage and its wrath, and once they are gone it goes straight to phase 3, with all its shields.
+   */
+  readonly fury: boolean;
   /** Full health of one pod, and of the core: tougher every loop. */
   podMax: number;
   coreMax: number;
@@ -139,7 +152,8 @@ export class Boss {
     // Starts just above the screen, however tall it is.
     this.y = -spr(def.sprite).height / 2 - 8;
     const part = def.ground ? ENEMIES.groundPart : ENEMIES.part;
-    const tough = (1 + 0.3 * (w.loop - 1)) * w.toughness;
+    const tough = w.toughness;
+    this.fury = w.loop > 1;
     this.podMax = def.podHp * tough;
     this.coreMax = def.coreHp * tough;
     this.pods = def.pods.map(([dx, dy], i) => {
@@ -222,9 +236,20 @@ export class Boss {
     return this.pods.filter((p) => !p.dead).sort((a, b) => a.hp - b.hp)[0] ?? e;
   }
 
+  /** What it has to choose from now. */
+  private moveSet(): MoveSet {
+    const { moves, wrath } = this.def, phase = this.phase as 1 | 2 | 3;
+    if (!this.fury) return moves[phase];
+    const { rest } = moves[phase];
+    return {
+      rest: (b) => FURY_REST * (typeof rest === 'number' ? rest : rest(b)),
+      list: [...new Set([...moves[phase].list, ...moves[phase === 1 ? 3 : 2].list, wrath])],
+    };
+  }
+
   /** Plays the special attacks. True while one has the boss to itself. */
   private special(w: World) {
-    const { rest, list } = this.def.moves[this.phase as 1 | 2 | 3];
+    const { rest, list } = this.moveSet();
     if (!this.move) {
       if (--this.rest > 0 || !w.anyAlive) return false;
       const can = list.filter((m) => !m.ok || m.ok(this, w));
@@ -276,7 +301,7 @@ export class Boss {
         if (this.aura.flash > 0) this.aura.flash--;
       }
       if (this.phase === 1 && this.pods.every((p) => p.dead)) {
-        this.phase = 2;
+        this.phase = this.fury ? 3 : 2;
         this.t = 0;
         this.cutMove();
         this.core.armored = false;
@@ -291,6 +316,8 @@ export class Boss {
         sfx.warning();
       }
     }
+    // Furious, it trails sparks and smoke.
+    if (this.fury && this.t % 3 === 0) w.particles.push({ x: this.x + (w.rng() - 0.5) * 80, y: this.y + (w.rng() - 0.5) * 50, vx: (w.rng() - 0.5) * 0.6, vy: -0.9, life: 22, color: w.rng() < 0.6 ? '#f83800' : '#f8a000' });
     this.place(w);
   }
 
@@ -304,10 +331,12 @@ export class Boss {
     this.body.y = this.y + this.def.bodyY;
   }
 
-  /** Raises this phase's coloured shields; on later loops the rage always has one. */
+  /** Raises this phase's coloured shields; a furious boss those of both phases, and always one. */
   private raise(w: World) {
     const p = this.phase as 2 | 3;
-    this.layers = [...(this.def.shields?.[p] ?? (p === 3 && w.loop > 1 ? [WEAPONS[Math.floor(w.rng() * WEAPONS.length)]] : []))];
+    const s = this.def.shields;
+    this.layers = this.fury ? [...(s?.[2] ?? []), ...(s?.[3] ?? [])] : [...(s?.[p] ?? [])];
+    if (this.fury && !this.layers.length) this.layers = [WEAPONS[Math.floor(w.rng() * WEAPONS.length)]];
     this.nextLayer();
   }
 
@@ -387,6 +416,7 @@ export class Boss {
       this.dying = 0;
       this.move = this.lane = this.wave = null;
       this.lava = this.soft = 0;
+      this.pull = false;
       this.lavaWarn = false;
       this.body.dead = true;
       this.aura = null;
@@ -470,6 +500,146 @@ const VOLLEY: Move = {
   ok: (b) => b.pods.some((p, i) => !p.dead && b.hasGun(i)),
   step: (b, w, k) => b.pods.forEach((pod, i) => k === i * 10 && !pod.dead && b.hasGun(i) && aimed(w, ...muzzle(pod), 3, 0.18, 2.1)),
 };
+// ---------- the wrath of furious bosses: one attack each, never seen on the first loop ----------
+
+const clampX = (x: number, edge: number) => Math.max(edge, Math.min(W - edge, x));
+
+/** Carpet bombing: shells march across the lower screen in columns, all but one gap. Twice, the gap elsewhere. */
+const CARPET_COLS = 8;
+const CARPET_TIME = 130;
+const CARPET: Move = {
+  frames: CARPET_TIME * 2 + 20,
+  color: '#fcfcfc',
+  tell: 40,
+  alone: true,
+  step(b, w, k) {
+    const n = k % CARPET_TIME, col = n / 4;
+    if (k >= CARPET_TIME * 2) return;
+    if (n === 0) {
+      // The gap is always near enough to reach: within three columns of a ship.
+      const at = Math.floor((w.target(b.x, H).x / W) * CARPET_COLS) + (w.rng() < 0.5 ? -1 : 1) * (1 + Math.floor(w.rng() * 2));
+      b.gap = at < 0 ? 2 : at > CARPET_COLS - 2 ? CARPET_COLS - 4 : at;
+      sfx.mortar();
+    }
+    if (col >= CARPET_COLS || n % 4) return;
+    const c = k < CARPET_TIME ? col : CARPET_COLS - 1 - col;
+    if (c === b.gap || c === b.gap + 1) return;
+    for (let y = 150; y < H; y += 30) w.mark((c + 0.5) * (W / CARPET_COLS), y);
+  },
+};
+
+/** Needles rise out of the sand along both edges and cross the screen: get between two rows. Each time the rows shift. */
+const SANDTRAP: Move = {
+  frames: 190,
+  color: GOLD_GLOW,
+  tell: 35,
+  alone: true,
+  step(b, w, k) {
+    if (k % 55 || k > 110 || !w.anyAlive) return;
+    for (let i = 0, y = 128 + (k / 55) * 11; y < H - 2; y += 22, i++) {
+      const side = i % 2 ? 1 : -1;
+      w.bullets.push({ x: W / 2 + side * (W / 2 - 7), y, vx: 0, vy: 0, r: 2, big: false, t: 0, dead: false, hang: 50, ang: (-side * Math.PI) / 2, dash: 2.6 * w.bulletSpeed, track: false });
+    }
+    aimed(w, b.core.x, b.core.y + 14, 3, 0.3, 1.7, true);
+    sfx.enemyShot();
+  },
+};
+
+/** A ring of ice needles closes round every ship, with one way out. Three times. */
+const ICE_CAGE: Move = {
+  frames: 225,
+  color: ICE_GLOW,
+  tell: 35,
+  alone: true,
+  step(_b, w, k) {
+    if (k % 70 || k > 140) return;
+    const n = 18;
+    for (const p of w.players) {
+      if (!p.alive) continue;
+      // The way out points up or to the middle, never at a wall.
+      const out = Math.atan2(W / 2 - p.x, -60) + (w.rng() - 0.5) * 1.2;
+      for (let i = 2; i <= n - 2; i++) {
+        const a = out + (i / n) * Math.PI * 2, x = p.x + Math.sin(a) * 76, y = p.y + Math.cos(a) * 76;
+        if (x < 3 || x > W - 3 || y < 3 || y > H - 3) continue;
+        w.bullets.push({ x, y, vx: 0, vy: 0, r: 2, big: false, t: 0, dead: false, hang: 54, ang: a + Math.PI, dash: 2.2 * w.bulletSpeed, track: false, icy: true });
+      }
+    }
+    sfx.needle();
+  },
+};
+
+/** It stamps: walls of shells roll out, each with a gap a little further along than the last. */
+const STAMP: Move = {
+  frames: 230,
+  color: RED_GLOW,
+  tell: 35,
+  alone: true,
+  at: (b) => [b.x, b.y + 34],
+  step(b, w, k) {
+    if (k === 0) b.gap = aimAt(w, b.x, b.y + 30);
+    if (k % 46 || k > 184) return;
+    b.gap = Math.max(-0.55, Math.min(0.55, b.gap + (w.rng() < 0.5 ? -1 : 1) * (0.22 + w.rng() * 0.12)));
+    w.shake = Math.max(w.shake, 14);
+    sfx.bigBoom();
+    for (let a = -1.25; a <= 1.25; a += 0.085) if (Math.abs(a - b.gap) > 0.17) shoot(w, b.x, b.y + 30, a, 1.7);
+  },
+};
+
+/** The volcano erupts: rock after rock comes down right where you are. Keep moving, and don't get cornered. */
+const ERUPTION: Move = {
+  frames: 250,
+  color: FIRE_GLOW,
+  tell: 35,
+  alone: true,
+  step(b, w, k) {
+    w.shake = Math.max(w.shake, 3);
+    if (k % 2 === 0) w.particles.push({ x: b.coreX, y: b.coreY, vx: (w.rng() - 0.5) * 5, vy: -3 - w.rng() * 3, life: 30, color: w.rng() < 0.5 ? '#f85800' : '#f8d838' });
+    if (k > 190) return;
+    if (k % 9 === 0) for (const p of w.players) if (p.alive) w.mark(p.x, p.y);
+    // And some beside you, so that the way is not always clear.
+    if (k % 27 === 13) {
+      const p = w.target(b.x, H);
+      w.mark(clampX(p.x + (w.rng() < 0.5 ? -1 : 1) * 52, 12), Math.min(H - 16, p.y + (w.rng() - 0.5) * 30));
+      sfx.mortar();
+    }
+    if (k % 60 === 40) aimed(w, b.coreX, b.coreY + 10, 3, 0.35, 1.7, true);
+  },
+};
+
+/** How hard the mothership pulls, in pixels a frame. */
+const PULL = 1.05;
+
+/** A gravity well in its core drags every ship up toward it, through the rings it sends out. */
+const MAELSTROM: Move = {
+  frames: 230,
+  color: VIOLET_GLOW,
+  tell: 40,
+  alone: true,
+  ok: (b) => !b.charge && !b.mega,
+  step(b, w, k) {
+    b.pull = k < 210;
+    if (!b.pull) return;
+    const x = b.coreX, y = b.coreY + 20;
+    // Dust streaming in from all sides shows the pull.
+    for (let i = 0; i < 3; i++) {
+      const q = w.rng() * Math.PI * 2, d = 80 + w.rng() * 130;
+      w.particles.push({ x: x + Math.cos(q) * d, y: y + Math.sin(q) * d, vx: -Math.cos(q) * 5, vy: -Math.sin(q) * 5, life: 28, color: w.rng() < 0.6 ? '#c070f8' : '#f8d8fc' });
+    }
+    for (const p of w.players) {
+      const d = Math.hypot(x - p.x, y - p.y) || 1;
+      if (!p.alive || p.timer > 0 || d < 20) continue;
+      const f = PULL * Math.min(1, k / 30);
+      p.x += ((x - p.x) / d) * f;
+      p.y += ((y - p.y) / d) * f;
+    }
+    if (k % 42 === 20) ring(w, x, y, 20, 1.35, b.t / 9);
+    if (k % 42 === 41) aimed(w, x, y, 2, 0.3, 1.6, true);
+  },
+};
+
+/** Relays feed the core: they come back one by one unless all three go down together. */
+const RELAYS: Move = { frames: 30, color: GREEN_GLOW, ok: (b) => b.fury && b.phase === 3 && !b.aura && !b.relays.length, step: (b, w, k) => void (k === 0 && b.relay(w, 3)) };
+
 const ballOut = (w: World) => w.enemies.some((e) => e.def === TRICKS.ball && !e.dead);
 
 // ---------- stage 1: the flying fortress ----------
@@ -484,6 +654,8 @@ const DIVE: Move = {
   frames: DIVE_UP + DIVE_WARN + DIVE_DOWN + 180,
   color: '#fcfcfc',
   alone: true,
+  // Its pods would stick out of the lane.
+  ok: (b) => b.open,
   step(b, w, k) {
     const top = -70, down = DIVE_UP + DIVE_WARN, back = down + DIVE_DOWN;
     if (k < down) {
@@ -561,6 +733,7 @@ export const FORTRESS: BossDef = {
       if (b.t % 90 === 45) aimed(w, b.x, b.y + 20, 3, 0.2, 2.4, true);
     }
   },
+  wrath: CARPET,
   moves: {
     1: {
       rest: 60,
@@ -697,6 +870,7 @@ export const CRAWLER: BossDef = {
       if (b.t % 120 === 60) needles(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 5, 0.3, 1.6, 30, 3.0);
     }
   },
+  wrath: SANDTRAP,
   moves: {
     1: {
       rest: 130,
@@ -858,6 +1032,7 @@ export const BATTLESHIP: BossDef = {
       if (b.t % 70 === 35) aimed(w, c.x, c.y + 12, 1, 0, 2.6, true);
     }
   },
+  wrath: ICE_CAGE,
   moves: {
     1: {
       rest: 90,
@@ -983,6 +1158,7 @@ export const WALKER: BossDef = {
       if (b.t % 40 === 20) mortar(w, Math.floor(b.t / 40));
     }
   },
+  wrath: STAMP,
   moves: {
     1: {
       rest: 170,
@@ -1008,7 +1184,7 @@ export const WALKER: BossDef = {
         }),
       ],
     },
-    2: { rest: 60, list: [BEAM, CARS, DARTS] },
+    2: { rest: 60, list: [BEAM, CARS, DARTS, RELAYS] },
     3: { rest: 45, list: [BEAM, CARS, DARTS] },
   },
 };
@@ -1112,6 +1288,7 @@ export const CRATER: BossDef = {
       if (b.t % 55 === 0) lob(w, c.x, c.y + 10, aimAt(w, c.x, c.y), 1.9, 38);
     }
   },
+  wrath: ERUPTION,
   moves: {
     1: {
       rest: 45,
@@ -1187,7 +1364,7 @@ function launch(w: World, x: number, y: number, ang: number) {
 
 // ---------- stage 6: the mothership ----------
 
-/** Charging: frames to a full charge, and the damage to the core (of its full health) that breaks it. */
+/** Charging: frames to a full charge, and the damage to the core (of its full health on the first loop) that breaks it. */
 export const CHARGE_FRAMES = 240;
 const CHARGE_BREAK = 0.07;
 const MEGA_FRAMES = 80;
@@ -1231,7 +1408,7 @@ const SCISSORS: Move = {
 const CHARGE: Move = {
   frames: 26 + CHARGE_FRAMES + MEGA_FRAMES,
   color: '#fcfcfc',
-  ok: (b) => !b.aura,
+  ok: (b) => b.phase === 3 && !b.aura,
   step(b, w, k) {
     // Thrown back while it charges, the ball breaks the charge.
     if (k === 0) rollBall(w, b.core.x, b.core.y + 40);
@@ -1285,7 +1462,7 @@ export const MOTHERSHIP: BossDef = {
       }
       if (b.charge) {
         const ch = b.charge;
-        if (c.hp < ch.hp - b.coreMax * CHARGE_BREAK) {
+        if (c.hp < ch.hp - (b.coreMax * CHARGE_BREAK) / w.loopToughness) {
           b.charge = null;
           b.stun = 100;
           w.blast(c.x, c.y, true, true);
@@ -1303,11 +1480,12 @@ export const MOTHERSHIP: BossDef = {
         return;
       }
       // Between charges it fights on with the weapon of the battery that held out longest.
-      finale(b, w);
+      if (!b.beam && !b.pull) finale(b, w);
       // Fewer of these when its own weapon is heavy shells already.
       if (b.t % 80 === 40) aimed(w, c.x, c.y + 10, b.finalGun < 2 ? 1 : 3, 0.16, 2.4, true);
     }
   },
+  wrath: MAELSTROM,
   moves: {
     1: {
       // As fast as four batteries would fire, slower with every one gone.

@@ -119,6 +119,7 @@ const WAVES: Wave[] = [
 export const STAGE5: Stage = {
   name: 'VOLCANO',
   length: 4600,
+  mid: 1760,
   waves: WAVES,
   ground: {
     sets: ['lava_basalt', 'basalt_ash', 'ash_fortress'],

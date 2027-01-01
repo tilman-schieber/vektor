@@ -153,6 +153,7 @@ const WAVES: Wave[] = [
 export const STAGE4: Stage = {
   name: 'NIGHT CITY',
   length: 4600,
+  mid: 2040,
   waves: WAVES,
   ground: {
     sets: ['river_street', 'street_roof', 'roof_plant'],

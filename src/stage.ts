@@ -16,6 +16,8 @@ export interface Stage {
   name: string;
   /** Scroll distance at which the boss is called in. */
   length: number;
+  /** And at which the mid-boss comes in. */
+  mid: number;
   waves: Wave[];
   ground: Ground;
   boss: BossDef;

@@ -4,7 +4,7 @@ A vertical-scrolling shooter in the style of the early nineties arcade, built in
 
 **Play:** https://gh.tschieber.de/vektor/
 
-Fly north. Stage 1 crosses the open sea, the beach, a jungle river and an enemy base, where a flying fortress waits. Stage 2 crosses the desert: dunes, the canyons of the mesas and a refinery, guarded by a crawler on tracks. Stage 3 goes north: the polar sea, the pack ice, a snowfield and a naval base, out to the anchorage where a battleship lies. Stage 4 is a ruined city at night: the outskirts, downtown, a river, a power plant and the boulevard, where a walking mech comes stomping. Stage 5 is the volcano: basalt fields round a lava lake, lava rivers, the ash plains and a fortress in the crater. Stage 6 climbs into orbit: open space and nebulae, a field of drifting asteroids, the defence ring with its laser fences, and a station built into an asteroid, where the mothership waits. Beat all six and the ending rolls; then it all starts again, faster. You have 3 ships, and one more at 200000 and at 500000 points. After a game over you can start again at any stage you have reached so far (the browser remembers), with the score at 0 and about the weapons you would have by then.
+Fly north. Stage 1 crosses the open sea, the beach, a jungle river and an enemy base, where a flying fortress waits. Stage 2 crosses the desert: dunes, the canyons of the mesas and a refinery, guarded by a crawler on tracks. Stage 3 goes north: the polar sea, the pack ice, a snowfield and a naval base, out to the anchorage where a battleship lies. Stage 4 is a ruined city at night: the outskirts, downtown, a river, a power plant and the boulevard, where a walking mech comes stomping. Stage 5 is the volcano: basalt fields round a lava lake, lava rivers, the ash plains and a fortress in the crater. Stage 6 climbs into orbit: open space and nebulae, a field of drifting asteroids, the defence ring with its laser fences, and a station built into an asteroid, where the mothership waits. Beat all six and the ending rolls; then it all starts again, much harder (see [The hard loop](#the-hard-loop)). You have 3 ships, and one more at 200000 and at 500000 points. After a game over you can start again at any stage you have reached so far (the browser remembers), with the score at 0 and about the weapons you would have by then.
 
 Two can play at once (PLAYERS on the title screen): red and blue fly together and share the score, each with their own ships, weapons, missiles and bombs, and it is over when both are out. Player 1 flies with W A S D, fires with Space, bombs with the left Shift and switches weapon with E, or picks one with 1, 2 and 3; player 2 uses the arrows, `.` to fire, the key right of it (`-` on a German keyboard, `/` on a US one) or the right Shift to bomb, and `,` to switch, or 8, 9 and 0 to pick. With one gamepad, the gamepad is player 2 and the whole keyboard player 1's (W A S D or the arrows); with two, one each. Start on any gamepad pauses. The title screen shows who flies with what (browsers only report a gamepad once a button on it has been pressed). Enemies go for whichever ship is nearer, and an item goes to whoever catches it. To keep it a fight, enemies and bosses take half as much again to shoot down, and every stage has one more carrier, as two ships share the orbs. 2-player games have their own high score tables.
 
@@ -53,6 +53,17 @@ The fortress at the end of stage 1 has two cannon pods and launches escort fight
 
 Stage clear pays a no-miss bonus and 3000 for every bomb you didn't use.
 
+## The hard loop
+
+After the ending you fly on with everything you have, but from the second loop on the game hits back:
+
+- **Tougher.** Enemies and bosses take twice as much as on the first loop, on the third three times as much, and bullets are a fifth faster with every loop. Supply carriers and the bosses' tricks (torpedoes, ice walls, relays and so on) stay as they were.
+- **Revenge shots.** Whatever you shoot down fires green shots back at you, one from a small enemy, a fan from a big one. Nothing fires back from close up.
+- **Guests.** Enemies of the later stages turn up from stage 1 on, in an order that changes every time.
+- **Furious bosses.** They are in a rage from the start: their guns already mix in the attacks of their rage, and when the guns are gone they skip straight to the last phase, with all their shields. Each also has an attack it never shows on the first loop: the fortress carpets the ground with shells but for one gap, the crawler sends rows of needles across from both edges, the battleship closes a cage of ice needles round you with one way out, the walker stamps out walls of shells with a wandering gap, the crater fortress erupts and drops rocks wherever you are, and the mothership drags you toward it.
+
+The code is in `src/hard.ts`, and the bosses' part in `src/boss.ts` (`fury` and `wrath`).
+
 ## Controls
 
 | Key | Action |
@@ -98,5 +109,6 @@ npm run playtest -- --runs 20                                     # 20 campaigns
 npm run playtest -- --stages 4 --start-power 3,2 --runs 10        # stage 4 alone, starting at level 3 with 2 missiles
 npm run playtest -- --god --start-power 3,2 --boss-only --runs 5  # boss fights at level 3 with 2 missiles; hits counted, not taken
 npm run playtest -- --stages 2 --skill 0.4 --shots shots          # a weaker player, with a screenshot at every death
+npm run playtest -- --loop 2 --runs 20                            # the second loop, from stage 1 with full power
 npm run playtest -- --players 2 --runs 20                         # a 2-player game, two bots flying one ship each
 ```

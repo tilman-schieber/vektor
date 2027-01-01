@@ -386,7 +386,7 @@ function drawBullets(ctx: Ctx, w: World, frame: number) {
       const sx = Math.sin(b.ang!), sy = Math.cos(b.ang!);
       const hot = b.t >= b.hang || (b.hang - b.t < 12 && frame % 4 < 2);
       ctx.lineCap = 'round';
-      for (const [width, color] of [[4, '#000'], [2, hot ? '#f85838' : '#e8b848']] as const) {
+      for (const [width, color] of [[4, '#000'], [2, hot ? (b.icy ? '#3cbcfc' : '#f85838') : b.icy ? '#a8ecfc' : '#e8b848']] as const) {
         ctx.strokeStyle = color;
         ctx.lineWidth = width;
         ctx.beginPath();
@@ -420,7 +420,7 @@ function drawBullets(ctx: Ctx, w: World, frame: number) {
     }
     const blink = ((frame + b.t) >> 2) % 2;
     disc(ctx, b.x, b.y, b.r + 1, '#000');
-    disc(ctx, b.x, b.y, b.r, b.big ? (blink ? '#f878f8' : '#d800cc') : blink ? '#f83800' : '#f8a000');
+    disc(ctx, b.x, b.y, b.r, b.revenge ? (blink ? '#78f858' : '#00b828') : b.big ? (blink ? '#f878f8' : '#d800cc') : blink ? '#f83800' : '#f8a000');
     disc(ctx, b.x, b.y, b.r - 1.5, WHITE);
   }
 }
@@ -744,6 +744,16 @@ function drawBossGround(ctx: Ctx, b: Boss, frame: number) {
   if (b.dying >= 0) return;
   if (b.lavaWarn || b.lava > 0) drawLava(ctx, b, frame);
   if (b.lane) drawLane(ctx, b.lane, frame);
+  if (b.pull)
+    // A gravity well: rings closing in on the core.
+    for (let i = 0; i < 5; i++) {
+      const r = 250 - ((frame * 2.5 + i * 50) % 250);
+      ctx.strokeStyle = `rgba(144,48,232,${(0.75 - r / 400).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.coreX, b.coreY + 20, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   if (b.light !== null) {
     const [x, y] = walkerHead(b);
     const len = H * 1.3, caught = b.spotted > 0;
@@ -1493,8 +1503,8 @@ function warningCard(ctx: Ctx, w: World, frame: number) {
   if ((frame >> 4) % 2 === 0) drawTextScaled(ctx, t, Math.round(W / 2 - textWidth(t)), 122, 2, WHITE);
   if (age < 30) return;
   drawTextCentered(ctx, w.stage.boss.name, W / 2, 143, YELLOW);
-  const sub = 'APPROACHING';
-  drawTextCentered(ctx, sub.slice(0, Math.floor((age - 30) / 4)).padEnd(sub.length, ' '), W / 2, 153, LIGHT);
+  const sub = w.loop > 1 ? 'ENRAGED' : 'APPROACHING';
+  drawTextCentered(ctx, sub.slice(0, Math.floor((age - 30) / 4)).padEnd(sub.length, ' '), W / 2, 153, w.loop > 1 ? (frame % 16 < 8 ? WHITE : GOLD) : LIGHT);
   weakLine(ctx, w.stage.boss.weak, 163);
 }
 

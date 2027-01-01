@@ -95,6 +95,7 @@ const WAVES: Wave[] = [
 export const STAGE2: Stage = {
   name: 'DESERT',
   length: 4600,
+  mid: 2000,
   waves: WAVES,
   ground: {
     sets: ['desert_rock', 'rock_metal'],
