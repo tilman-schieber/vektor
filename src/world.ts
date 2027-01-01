@@ -6,7 +6,8 @@ import { Boss } from './boss';
 import { Aura, AURA_BITE, auraEdge, inAura } from './aura';
 import { Terrain } from './terrain';
 import { STAGES } from './stages';
-import type { Stage } from './stage';
+import { loopToughness, revenge, wavesFor } from './hard';
+import type { Stage, Wave } from './stage';
 import { sfx } from './audio';
 import { Rng } from 'arcade-kit/rng';
 
@@ -235,6 +236,8 @@ export class World {
   /** Frames of white screen flash. */
   whiteout = 0;
 
+  /** This stage's waves, with the guests of later loops among them. */
+  private waves: Wave[];
   private waveIdx = 0;
   /** This stage's extra 2-player carrier has come. */
   private duoOrb = false;
@@ -255,6 +258,7 @@ export class World {
     this.rng = rng;
     this.shielded = shielded;
     this.terrain = new Terrain(1234, this.stage.ground);
+    this.waves = wavesFor(this);
     this.players = Array.from({ length: players }, (_, i) => this.freshPlayer(i, lives));
     for (const p of this.players) p.x = this.homeX(p.id);
   }
@@ -294,10 +298,6 @@ export class World {
     return STAGES[this.stageIdx];
   }
 
-  private get waves() {
-    return this.stage.waves;
-  }
-
   private freshPlayer(id: number, lives: number): Player {
     return {
       id, lives, x: W / 2, y: H - 48, alive: true, timer: 0, invuln: 120, weapon: 'vulcan', owned: ['vulcan'], level: 1, charge: 0, missiles: 0,
@@ -310,8 +310,17 @@ export class World {
     this.later.push({ at: this.frame + frames, fn });
   }
 
-  /** How much tougher enemies are on this stage: 12% more health per stage. */
+  /** How much tougher enemies are here: 12% more health per stage, and twice, thrice ... as much on later loops. */
   get toughness() {
+    return this.baseToughness * this.loopToughness;
+  }
+
+  get loopToughness() {
+    return loopToughness(this.loop);
+  }
+
+  /** The same without the loop. */
+  private get baseToughness() {
     return (1 + 0.12 * this.stageIdx) * (this.duo ? DUO_TOUGHNESS : 1);
   }
 
@@ -323,7 +332,7 @@ export class World {
   spawn(def: EnemyDef, x: number, y: number, p: number[] = [], drop?: ItemKind) {
     const e = makeEnemy(def, x, y, p);
     // One-hit enemies stay one-hit.
-    if (def.hp > 1) e.hp = def.hp * this.toughness;
+    if (def.hp > 1) e.hp = def.hp * (def.steady ? this.baseToughness : this.toughness);
     e.maxHp = e.hp;
     if (def.guns) e.guns = def.guns.map(() => GUN_HP * this.toughness);
     e.drop = drop;
@@ -336,7 +345,7 @@ export class World {
     return e;
   }
 
-  /** On to the next stage; after the last, round again from the first, faster. The player keeps everything. */
+  /** On to the next stage; after the last, round again from the first, faster and harder (see hard.ts). The player keeps everything. */
   nextStage() {
     this.goTo(this.stageIdx + 1);
   }
@@ -352,6 +361,7 @@ export class World {
     this.warning = 0;
     // The ships left over the top at stage clear; they fly back in from the bottom.
     for (const p of this.players) if (p.alive) Object.assign(p, { x: this.homeX(p.id), y: H + 24, timer: 50, invuln: Math.max(p.invuln, 60), bank: 0 });
+    this.waves = wavesFor(this);
     this.waveIdx = 0;
     this.duoOrb = false;
     this.enemies = [];
@@ -906,6 +916,7 @@ export class World {
     if (e.def.big) this.shake = Math.max(this.shake, 12);
     if (e.drop) this.dropItem(e.drop, e.x, e.y);
     e.def.onDeath?.(e, this);
+    revenge(e, this);
   }
 
   dropItem(kind: ItemKind, x: number, y: number) {

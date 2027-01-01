@@ -21,6 +21,10 @@ export interface Bullet {
   frosty?: boolean;
   /** A flame: gone at this age. */
   life?: number;
+  /** Fired by an enemy as it went down: only the look differs. */
+  revenge?: boolean;
+  /** A needle made of ice: only the look differs. */
+  icy?: boolean;
   /** A needle: coasts to a stop, hangs in the air until this age, then streaks off along `ang`. */
   hang?: number;
   /** Needle: its heading, 0 straight down. */

@@ -10,6 +10,8 @@
 //                          the bot earns (default; the first stage starts fresh, at level 1).
 //                          L,M: each stage on its own, fresh, with weapon level L and M missiles
 //                          (and 3 bombs), e.g. 3,2
+//   --loop N               play loop N, with all weapons and full power at the start unless --start-power
+//                          says otherwise (default 1)
 //   --boss-only            with L,M: skip each stage straight to its boss, so the fight is at that power
 //   --mode normal|easy     game mode (default normal)
 //   --god                  invincible: measures boss times; counts the hits that would have landed
@@ -41,13 +43,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const o = { stages: '1-6', runs: 1, seed: 1, startPower: 'auto', mode: 'normal', god: false, bossOnly: false, weapon: null, arsenal: false, skill: 0.7, players: 1, bombs: null, shots: null, headful: false, url: null, out: null, batch: 6000 };
+  const o = { stages: '1-6', runs: 1, seed: 1, startPower: 'auto', loop: 1, mode: 'normal', god: false, bossOnly: false, weapon: null, arsenal: false, skill: 0.7, players: 1, bombs: null, shots: null, headful: false, url: null, out: null, batch: 6000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === '--stages') o.stages = v();
     else if (a === '--runs') o.runs = +v();
     else if (a === '--seed') o.seed = +v();
     else if (a === '--start-power') o.startPower = v();
+    else if (a === '--loop') o.loop = +v();
     else if (a === '--mode') o.mode = v();
     else if (a === '--god') o.god = true;
     else if (a === '--boss-only') o.bossOnly = true;
@@ -82,6 +85,7 @@ function parseArgs(argv) {
   if (o.bossOnly && !o.power) throw new Error('--boss-only needs --start-power L,M');
   if (o.weapon && !['vulcan', 'laser', 'plasma'].includes(o.weapon)) throw new Error(`bad --weapon ${o.weapon}`);
   if (!(o.skill >= 0 && o.skill <= 1)) throw new Error(`bad --skill ${o.skill}`);
+  if (!(Number.isInteger(o.loop) && o.loop >= 1)) throw new Error(`bad --loop ${o.loop}`);
   if (o.players !== 1 && o.players !== 2) throw new Error(`bad --players ${o.players}`);
   return o;
 }
@@ -153,7 +157,7 @@ async function main() {
     const runs = [];
     const t0 = Date.now();
     for (const j of jobs(o)) {
-      const cfg = { seed: j.worldSeed, first: j.first, last: j.last, power: o.power ?? null, bossOnly: o.bossOnly, weapon: o.weapon, arsenal: o.arsenal, mode: o.mode, god: o.god, bombs: o.bombs, skill: o.skill, players: o.players, shots: !!o.shots };
+      const cfg = { seed: j.worldSeed, first: j.first, last: j.last, power: o.power ?? null, loop: o.loop, bossOnly: o.bossOnly, weapon: o.weapon, arsenal: o.arsenal, mode: o.mode, god: o.god, bombs: o.bombs, skill: o.skill, players: o.players, shots: !!o.shots };
       await page.evaluate((c) => window.__playtest.start(c), cfg);
       const tj = Date.now();
       let res;
@@ -170,7 +174,7 @@ async function main() {
     }
 
     const summary = summarize(runs);
-    console.log(`\nVEKTOR playtest: stages ${o.stages}, ${o.runs} run(s), seed ${o.seed}, start power ${o.startPower}${o.bossOnly ? ', boss only' : ''}, ${o.mode}${o.players > 1 ? ', 2 players' : ''}${o.god ? ', god' : ''}, skill ${o.skill}, bombs ${o.bombs ? 'on' : 'off'}${o.weapon ? `, prefers ${o.weapon}` : ''} (${((Date.now() - t0) / 1000).toFixed(1)}s)\n`);
+    console.log(`\nVEKTOR playtest: stages ${o.stages}, ${o.runs} run(s), seed ${o.seed}, start power ${o.startPower}${o.loop > 1 ? `, loop ${o.loop}` : ''}${o.bossOnly ? ', boss only' : ''}, ${o.mode}${o.players > 1 ? ', 2 players' : ''}${o.god ? ', god' : ''}, skill ${o.skill}, bombs ${o.bombs ? 'on' : 'off'}${o.weapon ? `, prefers ${o.weapon}` : ''} (${((Date.now() - t0) / 1000).toFixed(1)}s)\n`);
     console.log(printSummary(summary, { god: o.god, shield: o.mode === 'easy' }));
 
     const outFile = o.out ?? join(HERE, 'playtest/out', `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);

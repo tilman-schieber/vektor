@@ -180,6 +180,8 @@ const floe: EnemyDef = {
 };
 
 export const TRICKS = { torpedo, dart, spark, ball, iceBlock, relay, car, floe };
+// They are tests of skill, not of firepower: no tougher on later loops.
+for (const d of Object.values(TRICKS)) d.steady = true;
 
 /** Throws a car from (x, y) at a ship. */
 export function throwCar(w: World, x: number, y: number) {

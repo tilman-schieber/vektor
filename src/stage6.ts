@@ -28,7 +28,7 @@ type Run = (w: World) => void;
 const { raider, asteroidBig, asteroidMid, mine, stealth, gravity, satellite, hangar, shieldDrone, mirror } = ENEMIES;
 
 /** n raiders diving one after another down column x. */
-const dive = (x: number, n = 5, gap = 12): Run => (w) => {
+export const raid = (x: number, n = 5, gap = 12): Run => (w) => {
   const s = flight();
   for (let k = 0; k < n; k++) w.after(k * gap, () => wing(w, s, k, x, -12, [0, 0, k * 4], raider));
 };
@@ -57,23 +57,23 @@ const shower = (n: number, seed: number): Run => (w) => {
 };
 
 /** A shield drone, a little after what it is to cover. */
-const guard = (x = W / 2, delay = 40): Run => (w) => w.after(delay, () => w.spawn(shieldDrone, x, -14));
+export const guard = (x = W / 2, delay = 40): Run => (w) => w.after(delay, () => w.spawn(shieldDrone, x, -14));
 
 /** Mirror probes at these columns, their mirrors turned different ways. */
-const mirrors = (...xs: number[]): Run => (w) => xs.forEach((x, k) => void w.spawn(mirror, x, -18, [70 + k * 30, 0, k * 2]));
+export const mirrors = (...xs: number[]): Run => (w) => xs.forEach((x, k) => void w.spawn(mirror, x, -18, [70 + k * 30, 0, k * 2]));
 
-const mines = (...xs: number[]): Run => (w) => xs.forEach((x, k) => w.after(k * 10, () => w.spawn(mine, x, -10, [])));
+export const mines = (...xs: number[]): Run => (w) => xs.forEach((x, k) => w.after(k * 10, () => w.spawn(mine, x, -10, [])));
 
 /** A stealth fighter coming in cloaked at column x, showing itself at row `row`, leaving toward `dir`. */
-const cloak = (x: number, row = 90, dir = x < W / 2 ? 1 : -1): Run => (w) => void w.spawn(stealth, x, -14, [row, dir * 0.8]);
+export const cloak = (x: number, row = 90, dir = x < W / 2 ? 1 : -1): Run => (w) => void w.spawn(stealth, x, -14, [row, dir * 0.8]);
 
-const well = (x: number, row = 80): Run => (w) => void w.spawn(gravity, x, -18, [row]);
+export const well = (x: number, row = 80): Run => (w) => void w.spawn(gravity, x, -18, [row]);
 
 /**
  * A pair of satellites with a laser fence between them, turning round (cx, top) at `spin` radians
  * a frame, `radius` apart from the middle. The first sits at angle a0 (0..π/2), the second opposite.
  */
-const fence = (cx: number, radius: number, a0 = 0, spin = 0.008): Run => (w) => {
+export const fence = (cx: number, radius: number, a0 = 0, spin = 0.008): Run => (w) => {
   const a = w.spawn(satellite, cx + Math.cos(a0) * radius, -20, [cx, -20, radius, a0, spin]);
   const b = w.spawn(satellite, cx - Math.cos(a0) * radius, -20, [cx, -20, radius, a0 + Math.PI, spin]);
   a.link = b;
@@ -87,8 +87,8 @@ const WAVES: Wave[] = [
   // Between the debris field and the ring, a frigate behind its shield.
   { at: 2420, run: shieldFrigate() },
   // Open space.
-  { at: 60, run: dive(80) },
-  { at: 150, run: dive(160) },
+  { at: 60, run: raid(80) },
+  { at: 150, run: raid(160) },
   { at: 240, run: cargo(120, 'plasma') },
   { at: 330, run: sweep(true, 80) },
   { at: 440, run: cloak(70) },
@@ -102,7 +102,7 @@ const WAVES: Wave[] = [
   { at: 1120, run: rock(70) },
   { at: 1180, run: rock(180, true, -0.2) },
   { at: 1260, run: shower(5, 1) },
-  { at: 1360, run: both(dive(40, 4), mirrors(170)) },
+  { at: 1360, run: both(raid(40, 4), mirrors(170)) },
   { at: 1440, run: both(rock(120, true, 0, 0.6), mines(30, 210)) },
   { at: 1540, run: cargo(160, 'laser') },
   { at: 1620, run: shower(7, 2) },
@@ -121,7 +121,7 @@ const WAVES: Wave[] = [
   { at: 3300, run: both(mirrors(120), scramble(3, 60)) },
   // The station.
   { at: 3480, run: hangars(80, 160) },
-  { at: 3560, run: dive(120, 6, 10) },
+  { at: 3560, run: raid(120, 6, 10) },
   { at: 3640, run: hatch(84, 156) },
   { at: 3720, run: cargo(120) },
   { at: 3800, run: hangars(60, 120, 180) },
@@ -138,6 +138,7 @@ const WAVES: Wave[] = [
 export const STAGE6: Stage = {
   name: 'ORBIT',
   length: 4800,
+  mid: 2420,
   waves: WAVES,
   ground: {
     sets: ['space_hull'],

@@ -86,6 +86,8 @@ export interface EnemyDef {
   only?: WeaponKind;
   /** This weapon bites deeper into it, the others less. */
   weak?: WeaponKind;
+  /** As tough on every loop as on the first, and fires nothing back when shot down. */
+  steady?: boolean;
   /** Guns that can be shot off one by one: where they sit, from its centre. */
   guns?: [number, number][];
   /** Takes hits in its own way instead of losing health. */
@@ -190,6 +192,7 @@ const gunship: EnemyDef = {
 /** Power-up carrier: drifts down slowly and drops its cargo when shot down. */
 const carrier: EnemyDef = {
   name: 'carrier',
+  steady: true,
   sprite: 'enemies/carrier',
   hp: 12,
   score: 500,

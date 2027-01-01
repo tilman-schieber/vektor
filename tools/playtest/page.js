@@ -21,7 +21,8 @@
     window.sim(0); // freezes the live loop; we step the game ourselves from here on
     // No high scores or score uploads from bots.
     game.debug = true;
-    return { stages: (await import('/src/stages.ts')).STAGES.length };
+    M.STAGES = (await import('/src/stages.ts')).STAGES.length;
+    return { stages: M.STAGES };
   }
 
   // ---------- bot ----------
@@ -479,7 +480,7 @@
     return b ? (b.phase === 0 ? 'boss-intro' : `boss-p${b.phase}`) : `d${Math.round(w.dist)}`;
   }
 
-  /** Starts a run: cfg = { seed, first, last (0-based stages), power: null | {level, missiles}, bossOnly, weapon, mode, god, bombs, skill, shots }. */
+  /** Starts a run: cfg = { seed, first, last (0-based stages), loop, power: null | {level, missiles}, bossOnly, weapon, mode, god, bombs, skill, shots }. */
   function start(cfg) {
     const mode = M.MODES.findIndex((m) => m.id === cfg.mode);
     if (mode < 0) throw new Error(`no mode ${cfg.mode}`);
@@ -488,7 +489,11 @@
     const md = M.MODES[mode];
     const w = (game.world = new M.World(M.makeRng(cfg.seed), md.lives, md.shield, cfg.players || 1));
     game.settings.players = cfg.players || 1;
-    if (cfg.first > 0) w.goTo(cfg.first);
+    const loop = cfg.loop || 1;
+    if (cfg.first > 0 || loop > 1) w.goTo(cfg.first + (loop - 1) * M.STAGES);
+    // Whoever gets to a later loop has everything by then.
+    if (loop > 1 && !cfg.power) for (const q of w.players) Object.assign(q, { level: M.MAX_LEVEL, missiles: M.MAX_MISSILES, bombs: M.MAX_BOMBS });
+    if (loop > 1) for (const q of w.players) q.owned = [...M.enemies.WEAPONS];
     if (cfg.power) for (const q of w.players) Object.assign(q, { level: cfg.power.level, missiles: cfg.power.missiles });
     // A weapon to test: in hand from the start.
     if (cfg.weapon) for (const q of w.players) (w.arm(q, cfg.weapon), (q.weapon = cfg.weapon));
@@ -560,7 +565,7 @@
 
     // Moved on to the next stage (campaign).
     if (w2.stageIdx !== before.stageIdx || w2.loop !== before.loop) {
-      if (st.cleared && (w2.stageIdx > run.cfg.last || w2.loop > 1)) return (run.done = true);
+      if (st.cleared && (w2.stageIdx > run.cfg.last || w2.loop > (run.cfg.loop || 1))) return (run.done = true);
       newStage(w2);
       return;
     }
@@ -663,7 +668,8 @@
       const end = b.killedAt ?? st.frames;
       const span = (from, to) => (at[from] !== undefined ? (at[to] ?? end) - at[from] : null);
       b.fight = at[1] !== undefined ? end - at[1] : null;
-      b.phases = { p1: span(1, 2), p2: span(2, 3), p3: at[3] !== undefined ? end - at[3] : null };
+      // A furious boss goes from its guns straight into its rage.
+      b.phases = { p1: span(1, at[2] !== undefined ? 2 : 3), p2: span(2, 3), p3: at[3] !== undefined ? end - at[3] : null };
       b.killed = b.killedAt !== null;
     }
     return st;

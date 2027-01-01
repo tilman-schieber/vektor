@@ -100,6 +100,7 @@ const WAVES: Wave[] = [
 export const STAGE3: Stage = {
   name: 'ARCTIC',
   length: 4600,
+  mid: 440,
   waves: WAVES,
   ground: {
     sets: ['water_ice', 'ice_snow', 'snow_base'],
