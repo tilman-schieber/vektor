@@ -78,12 +78,17 @@ export function lob(w: World, x: number, y: number, ang: number, speed: number, 
   return b;
 }
 
+/** Hit radius of a flame: wide enough that fire seen on the hull burns, not only on its middle. */
+const FLAME_R = 8;
+
 /** A spurt of flame toward `ang`: fast, spread out, and burnt out after a short way. */
 export function flame(w: World, x: number, y: number, ang: number) {
   if (!canFire(w, x, y)) return;
   for (let k = 0; k < 3; k++) {
     shoot(w, x, y, ang + (w.rng() - 0.5) * 0.5, 2.4 + w.rng() * 0.8);
-    w.bullets[w.bullets.length - 1].life = 34 + Math.floor(w.rng() * 10);
+    const b = w.bullets[w.bullets.length - 1];
+    b.life = 34 + Math.floor(w.rng() * 10);
+    b.r = FLAME_R;
   }
 }
 
