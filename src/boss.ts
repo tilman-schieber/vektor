@@ -127,6 +127,8 @@ export class Boss {
   /** Lava along both edges: how wide it is, and whether it is about to rise. */
   lava = 0;
   lavaWarn = false;
+  /** A shock wave: frames until it goes off, then how far it has spread. */
+  wave: { wait: number; r: number } | null = null;
   /** The gun that was shot away last. */
   finalGun = 0;
   /** Full health of one pod, and of the core: tougher every loop. */
@@ -383,7 +385,7 @@ export class Boss {
     if (e !== this.core) this.finalGun = this.pods.indexOf(e);
     if (e === this.core) {
       this.dying = 0;
-      this.move = this.lane = null;
+      this.move = this.lane = this.wave = null;
       this.lava = this.soft = 0;
       this.lavaWarn = false;
       this.body.dead = true;
@@ -748,21 +750,62 @@ const BROADSIDE: Move = {
 /** A wall of ice from shore to shore: shoot a hole in it. */
 const ICE_WALL: Move = { frames: 170, color: '#fcfcfc', step: (_b, w, k) => void (k === 0 && iceWall(w)) };
 
-/** Floes break the surface, then a blizzard: get under one, and stay there while it lasts. */
-const FLOES: Move = {
-  frames: 230,
-  color: BLUE_GLOW,
+/** The shock wave: frames it builds up, how fast it spreads, and how far until it has left the screen. */
+export const WAVE_WAIT = 170;
+export const WAVE_SPEED = 5;
+const WAVE_END = 350;
+
+/** Floes break the surface, then a shock wave from the core takes every ship that isn't behind one. */
+const SHOCKWAVE: Move = {
+  frames: WAVE_WAIT + WAVE_END / WAVE_SPEED,
+  color: '#fcfcfc',
   alone: true,
   step(b, w, k) {
-    sail(b);
-    const c = b.core;
     if (k === 0) {
       layFloes(w);
-      w.popup(W / 2, 176, 'TAKE COVER!');
+      // The air clears, so that all eyes are on the floes.
+      w.bullets = [];
+      for (const e of w.enemies) if (!e.dead && (e.def.only || e.def === TRICKS.iceBlock)) (e.dead = true), w.blast(e.x, e.y, false, false);
+      w.popup(W / 2, 200, 'GET BEHIND THE ICE!');
     }
-    if (k >= 80 && k < 210 && k % 13 === 0) aimed(w, c.x, c.y + 12, 5, 0.13, 2.3);
+    if (k < WAVE_WAIT) {
+      b.wave = { wait: WAVE_WAIT - k, r: 0 };
+      if (k % 30 === 0) sfx.warning();
+      return;
+    }
+    if (k === WAVE_WAIT) {
+      sfx.bigBoom();
+      w.shake = 30;
+      w.whiteout = 5;
+    }
+    const r = (k - WAVE_WAIT + 1) * WAVE_SPEED;
+    b.wave = { wait: 0, r };
+    w.shake = Math.max(w.shake, 6);
+    for (const p of w.players) {
+      const d = Math.hypot(p.x - b.coreX, p.y - b.coreY);
+      if (d <= r && d > r - WAVE_SPEED * 2 && !sheltered(b, w, p.x, p.y)) w.hurt(p);
+    }
+    if (k < this.frames - 1) return;
+    b.wave = null;
+    for (const e of w.enemies) if (e.def === TRICKS.floe && !e.dead) w.kill(e);
   },
 };
+
+/** How wide a floe's shelter is, half of it, at the floe. */
+const SHELTER_R = 20;
+
+/** The half-angle of a floe's shelter as seen from the core. */
+export const shelterAngle = (b: Boss, e: Enemy) => Math.asin(Math.min(1, SHELTER_R / Math.hypot(e.x - b.coreX, e.y - b.coreY)));
+
+/** Whether (x, y) lies behind a floe as seen from the core. */
+export function sheltered(b: Boss, w: World, x: number, y: number) {
+  const dx = x - b.coreX, dy = y - b.coreY;
+  return w.enemies.some((e) => {
+    if (e.def !== TRICKS.floe || e.dead) return false;
+    const ex = e.x - b.coreX, ey = e.y - b.coreY;
+    return Math.hypot(dx, dy) > Math.hypot(ex, ey) - 4 && Math.abs(Math.atan2(dx, dy) - Math.atan2(ex, ey)) < shelterAngle(b, e);
+  });
+}
 
 /** Sways at anchor; once open it steams forward toward you and back again. */
 function sail(b: Boss) {
@@ -836,12 +879,12 @@ export const BATTLESHIP: BossDef = {
         }),
       ],
     },
-    2: { rest: 80, list: [ICE_WALL, FLOES, BROADSIDE] },
+    2: { rest: 80, list: [ICE_WALL, SHOCKWAVE, BROADSIDE] },
     3: {
       rest: 110,
       list: [
         ICE_WALL,
-        FLOES,
+        SHOCKWAVE,
         {
           frames: 20,
           color: GOLD_GLOW,
